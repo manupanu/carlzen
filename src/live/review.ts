@@ -124,3 +124,22 @@ export function summarizeReviews(reviews: (MoveReview | undefined)[]): ReviewSum
   if (moves === 0) return null;
   return { moves, counts, accuracy: Math.round(100 - lost / moves) };
 }
+
+export interface GameReviewsSummary {
+  overall: ReviewSummary | null;
+  white: ReviewSummary | null;
+  black: ReviewSummary | null;
+}
+
+/** Summarizes reviews for White, Black, and overall game. */
+export function summarizeGameReviews(reviews: (MoveReview | undefined)[]): GameReviewsSummary {
+  const overall = summarizeReviews(reviews);
+  const whiteReviews = reviews.filter((_, idx) => idx % 2 === 0);
+  const blackReviews = reviews.filter((_, idx) => idx % 2 === 1);
+  return {
+    overall,
+    white: summarizeReviews(whiteReviews),
+    black: summarizeReviews(blackReviews),
+  };
+}
+

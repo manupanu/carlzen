@@ -1,7 +1,9 @@
 import { useEffect, useRef } from 'react';
-import { FaChessBoard, FaCog, FaRobot, FaTrash } from 'react-icons/fa';
+import { FaChessBoard, FaCog, FaRobot, FaTrash, FaBookOpen } from 'react-icons/fa';
 import { CoachPanel } from './CoachPanel';
-import { GRADE_TEXT, gradeSymbol, summarizeReviews, type Grade, type MoveReview } from './live/review';
+import { GRADE_TEXT, gradeSymbol, summarizeReviews, type Grade, type MoveReview, type WhiteScore } from './live/review';
+import { EvalGraph } from './EvalGraph';
+import type { Opening } from './openings';
 
 interface SidebarProps {
   fenInput: string;
@@ -14,6 +16,12 @@ interface SidebarProps {
   onSelectMove?: (index: number) => void;
   /** Review of each move in `moveHistory` (same order), where known. */
   moveReviews?: (MoveReview | undefined)[];
+  evalScores?: WhiteScore[];
+  opening?: Opening | null;
+  onAnalyzeGame?: () => void;
+  isAnalyzingGame?: boolean;
+  reviewProgress?: { current: number; total: number } | null;
+  onCancelAnalysis?: () => void;
   engineDepth: number;
   setEngineDepth: (d: number) => void;
   engineElo: number | null;
@@ -36,6 +44,12 @@ export function Sidebar({
   activeMoveIndex = -1,
   onSelectMove,
   moveReviews = [],
+  evalScores = [],
+  opening,
+  onAnalyzeGame,
+  isAnalyzingGame = false,
+  reviewProgress = null,
+  onCancelAnalysis,
   engineDepth,
   setEngineDepth,
   engineElo,
@@ -86,7 +100,7 @@ export function Sidebar({
         <CoachPanel {...coachProps} />
       </div>
 
-      {/* Move History */}
+      {/* Move History & Game Review */}
       {moveHistory.length > 0 && (
         <div className="panel-content">
           <div className="move-history-header">
@@ -103,6 +117,15 @@ export function Sidebar({
               </button>
             )}
           </div>
+
+          {opening && (
+            <div className="opening-tag-row" title={`${opening.eco}: ${opening.name}`}>
+              <FaBookOpen className="opening-icon" />
+              <span className="opening-eco">{opening.eco}</span>
+              <span className="opening-name">{opening.name}</span>
+            </div>
+          )}
+
           <div className="move-history" ref={historyRef}>
             {Array.from({ length: Math.ceil(moveHistory.length / 2) }, (_, i) => {
               const whiteIndex = i * 2;
@@ -150,6 +173,7 @@ export function Sidebar({
               );
             })}
           </div>
+
           {summary && (
             <p className="review-summary">
               Accuracy {summary.accuracy}% over {summary.moves} reviewed {summary.moves === 1 ? 'move' : 'moves'}
@@ -159,6 +183,19 @@ export function Sidebar({
                 .join('')}
             </p>
           )}
+
+          {/* Interactive Evaluation Graph & Review */}
+          <EvalGraph
+            moves={moveHistory}
+            reviews={moveReviews}
+            evals={evalScores}
+            activeMoveIndex={activeMoveIndex}
+            onSelectMove={onSelectMove ?? (() => {})}
+            onAnalyzeGame={onAnalyzeGame ?? (() => {})}
+            isAnalyzingGame={isAnalyzingGame}
+            reviewProgress={reviewProgress}
+            onCancelAnalysis={onCancelAnalysis}
+          />
         </div>
       )}
 
@@ -245,7 +282,6 @@ export function Sidebar({
           </div>
         </details>
       </div>
-
     </div>
   );
 }

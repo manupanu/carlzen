@@ -1,6 +1,6 @@
 import { Chess } from 'chess.js';
 import { describe, expect, it } from 'vitest';
-import { describeReview, grade, gradeSymbol, movePlayed, sanitizeReview, summarizeReviews, whiteShare, winShareLost } from './review';
+import { describeReview, grade, gradeSymbol, movePlayed, sanitizeReview, summarizeGameReviews, summarizeReviews, whiteShare, winShareLost } from './review';
 
 describe('movePlayed', () => {
   it('finds the move between two positions', () => {
@@ -138,3 +138,26 @@ describe('summarizeReviews', () => {
     expect(s.accuracy).toBe(89);
   });
 });
+
+describe('summarizeGameReviews', () => {
+  it('splits accuracy and counts between White and Black moves', () => {
+    const reviews = [
+      { grade: 'best' as const, lostPct: 0 },
+      { grade: 'blunder' as const, lostPct: 30 },
+      { grade: 'good' as const, lostPct: 4 },
+      { grade: 'mistake' as const, lostPct: 16 },
+    ];
+    const s = summarizeGameReviews(reviews);
+    expect(s.white?.accuracy).toBe(98);
+    expect(s.white?.counts.best).toBe(1);
+    expect(s.white?.counts.good).toBe(1);
+
+    expect(s.black?.accuracy).toBe(77);
+    expect(s.black?.counts.blunder).toBe(1);
+    expect(s.black?.counts.mistake).toBe(1);
+
+    expect(s.overall?.accuracy).toBe(88);
+  });
+});
+
+

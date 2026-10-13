@@ -2,7 +2,20 @@
 
 ## Unreleased
 
+### Added
+- **Full Game Review & Evaluation Graph.** One-click "Analyze Game" runs Stockfish across the full game move history,
+  grading each move (best, good, inaccuracy, mistake, blunder) and plotting an interactive SVG evaluation graph with
+  accuracy breakdowns for White and Black, jump-to-move clicks, and blunder/mistake markers.
+- **Play vs. Computer mode.** Switch between Analysis, Play as White, and Play as Black. CarlZen automatically plays
+  its reply move at your selected Stockfish Elo strength or full strength, with 2-ply undo to step back moves.
+- **Opening Explorer & ECO Classification.** Automatic recognition of chess openings and variations by ECO code
+  (e.g., *B90: Sicilian Defense, Najdorf Variation*) displayed above the board and in move history.
+- **Captured pieces & material balance.** Real-time display of captured pieces and point advantage badges (+1, +3, ...)
+  above and below the board matching player perspective and board orientation.
+- **Component unit test suite.** Added test coverage for `CoachPanel`, `Sidebar`, and `PromotionModal` using React Testing Library in Vitest.
+
 ### Changed
+- **Decomposed `App.tsx`.** Split monolithic state into focused custom hooks (`useEngineAnalysis`, `useCoach`, `useGameSessionSync`, and `useBoardInteractions`) reducing `App.tsx` from over 1,750 lines down to ~780 lines.
 - **Simpler, calmer look.** Flat dark surfaces replace the glass panels, gradients and glow; one accent colour,
   sentence-case labels and plainer text. The sidebar now starts with the coach (best move shown large, with the
   explanation below), then Watch Screen and the position; the depth and Elo sliders sit in a collapsed "Engine

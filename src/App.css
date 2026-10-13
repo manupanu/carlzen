@@ -1403,3 +1403,321 @@ input:focus-visible,
   font-weight: 600;
 }
 
+/* ── Play Mode Selector ─────────────────────────────────── */
+
+.play-mode-selector {
+  display: inline-flex;
+  background: var(--surface-2);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-sm);
+  padding: 2px;
+  gap: 2px;
+}
+
+.mode-btn {
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.mode-btn:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.mode-btn.mode-active {
+  background: var(--accent-color);
+  color: #fff;
+  font-weight: 600;
+}
+
+.board-action-buttons {
+  display: flex;
+  gap: 6px;
+}
+
+/* ── Captured Pieces & Material Row ──────────────────────── */
+
+.captured-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  min-height: 26px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.captured-player-name {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  opacity: 0.7;
+}
+
+.captured-pieces-list {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+
+.captured-piece-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+}
+
+.white-captured-piece {
+  color: #f1f5f9;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.4));
+}
+
+.black-captured-piece {
+  color: #64748b;
+}
+
+.material-advantage-badge {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.1);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+/* ── Opening Banners ─────────────────────────────────────── */
+
+.board-opening-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  max-width: min(78vh, 100%);
+  width: 100%;
+  padding: 6px 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+}
+
+.opening-eco-badge {
+  font-weight: 700;
+  color: var(--accent-color);
+  background: rgba(59, 130, 246, 0.15);
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-family: monospace;
+}
+
+.opening-title {
+  color: var(--text-primary);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.opening-tag-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  margin-bottom: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+}
+
+.opening-icon {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.opening-eco {
+  font-weight: 700;
+  color: var(--accent-color);
+  font-family: monospace;
+}
+
+.opening-name {
+  color: var(--text-primary);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Evaluation Graph & Review ───────────────────────────── */
+
+.eval-graph-card {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--panel-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.eval-graph-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.eval-graph-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.review-game-btn,
+.cancel-review-btn {
+  font-size: 11px;
+  padding: 4px 8px;
+  gap: 5px;
+}
+
+.review-progress-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.review-progress-track {
+  width: 100%;
+  height: 4px;
+  background: var(--surface-3);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.review-progress-fill {
+  height: 100%;
+  background: var(--accent-color);
+  transition: width 0.2s ease;
+}
+
+.review-progress-text {
+  font-size: 11px;
+  color: var(--text-secondary);
+  font-style: italic;
+}
+
+.eval-svg-container {
+  position: relative;
+  width: 100%;
+  height: 70px;
+  background: var(--surface-2);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.eval-svg-chart {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.eval-click-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  pointer-events: none;
+}
+
+.eval-step-target {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 14px;
+  transform: translateX(-50%);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.eval-step-target:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.eval-step-target.active {
+  background: rgba(56, 189, 248, 0.15);
+}
+
+.accuracy-cards-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.accuracy-card {
+  background: var(--surface-2);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-sm);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.accuracy-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+}
+
+.accuracy-value {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.accuracy-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.count-tag {
+  font-size: 10px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-weight: 600;
+}
+
+.count-tag.grade-inaccuracy {
+  background: rgba(234, 179, 8, 0.2);
+  color: #facc15;
+}
+
+.count-tag.grade-mistake {
+  background: rgba(249, 115, 22, 0.2);
+  color: #fb923c;
+}
+
+.count-tag.grade-blunder {
+  background: rgba(239, 68, 68, 0.2);
+  color: #f87171;
+}
+
+
