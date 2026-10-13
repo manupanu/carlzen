@@ -28,4 +28,4 @@ Live mode keeps all imperative state in `LiveController` (a plain class), not in
 Recent commit history uses short, imperative subjects such as `Update GitHub Actions workflow for multi-platform builds and latest tag` and `Fix npm install failure: downgrade vite...`. Follow that style: one-line summary, present tense, focused scope. PRs should include a brief description, linked issue if applicable, local verification steps, and screenshots or short recordings for UI changes.
 
 ## Security & Configuration Tips
-Store secrets in `.env`; do not commit API keys. `OPENAI_API_KEY` is required for backend coaching, while `AI_MODEL` and `AI_BASE_URL` are optional overrides.
+Store secrets in `.env`; do not commit API keys. `GROQ_API_KEY` (Groq is the default provider; `OPENAI_API_KEY` works as a fallback) is required for backend coaching, while `AI_MODEL` and `AI_BASE_URL` are optional overrides.

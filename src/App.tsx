@@ -1,6 +1,6 @@
 import { startTransition, useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { Chessboard } from 'react-chessboard';
-import { Chess } from 'chess.js';
+import { Chess, type Square } from 'chess.js';
 import { FaCopy } from 'react-icons/fa';
 import { Engine } from './engine';
 import { getCoachFeedback, type CoachLine } from './ai';
@@ -14,6 +14,8 @@ import { describeReview, grade, movePlayed, winShareLost, type WhiteScore } from
 import type { LivePosition } from './live/controller';
 import { LivePanel } from './live/LivePanel';
 import { useLiveController } from './live/useLiveController';
+import { PromotionModal } from './PromotionModal';
+import type { EngineLineDisplay } from './CoachPanel';
 import {
   START_FEN,
   cpToPercent,
@@ -211,6 +213,8 @@ function App() {
   const [isOnline, setIsOnline] = useState(() => navigator.onLine);
   const [isSettingsOpen, setIsSettingsOpen] = useState(() => localStorage.getItem(WELCOME_DISMISSED_KEY) !== 'true');
   const [installPromptEvent, setInstallPromptEvent] = useState<BeforeInstallPromptEvent | null>(null);
+  const [selectedSquare, setSelectedSquare] = useState<string | null>(null);
+  const [pendingPromotion, setPendingPromotion] = useState<{ from: string; to: string } | null>(null);
 
   const engineRef = useRef<Engine | null>(null);
   const gameFenRef = useRef(game.fen());
@@ -705,6 +709,32 @@ function App() {
 
     engineRef.current.stop();
     abortControllerRef.current?.abort();
+
+    if (game.isGameOver()) {
+      setMultiPvs([]);
+      setBestMoveUCI('');
+      setBestMoveSAN('');
+      if (game.isCheckmate()) {
+        const winner = game.turn() === 'w' ? 'Black' : 'White';
+        setEvaluation(`Checkmate · ${winner} wins`);
+        setEvalPercent(winner === 'White' ? 100 : 0);
+      } else if (game.isStalemate()) {
+        setEvaluation('Stalemate · Draw');
+        setEvalPercent(50);
+      } else {
+        setEvaluation('Draw');
+        setEvalPercent(50);
+      }
+      setIsAnalyzing(false);
+      setAnalysisStage('idle');
+      setAnalysisStatus('');
+      return;
+    }
+
+    setMultiPvs([]);
+    setBestMoveUCI('');
+    setBestMoveSAN('');
+
     prepareAnalysisSearch(
       game.fen(),
       engineDepthRef.current,
@@ -794,6 +824,8 @@ function App() {
       return;
     }
 
+    setSelectedSquare(null);
+    setPendingPromotion(null);
     const entry = undoStack[undoStack.length - 1];
     const currentFen = gameFenRef.current;
     updateActiveSession((session) => ({
@@ -810,6 +842,8 @@ function App() {
       return;
     }
 
+    setSelectedSquare(null);
+    setPendingPromotion(null);
     const entry = redoStack[0];
     const currentFen = gameFenRef.current;
     updateActiveSession((session) => ({
@@ -881,6 +915,8 @@ function App() {
     if ((undoStack.length > 0 || redoStack.length > 0) && !window.confirm('Reset this game to the starting position? Its move history will be lost.')) {
       return;
     }
+    setSelectedSquare(null);
+    setPendingPromotion(null);
     updateActiveSession((session) => ({
       ...session,
       fen: START_FEN,
@@ -894,44 +930,45 @@ function App() {
   useEffect(() => {
     const trimmed = fenInput.trim();
     if (!trimmed) {
+      setFenError('');
       return;
     }
 
-    try {
-      const isPgn = trimmed.startsWith('1.') || trimmed.includes('[Event');
-      const newGame = new Chess();
-      let initFen = newGame.fen();
-      const newUndoStack: HistEntry[] = [];
-      let lastMoveObj: { from: string; to: string } | null = null;
+    const timer = window.setTimeout(() => {
+      try {
+        const isPgn = trimmed.startsWith('1.') || trimmed.includes('[Event');
+        const newGame = new Chess();
+        let initFen = newGame.fen();
+        const newUndoStack: HistEntry[] = [];
+        let lastMoveObj: { from: string; to: string } | null = null;
 
-      if (isPgn) {
-        newGame.loadPgn(trimmed);
-        const history = newGame.history({ verbose: true });
-        const headers = newGame.header();
-        const headerFen = headers.FEN || undefined;
-        const temp = new Chess(headerFen);
-        initFen = temp.fen();
+        if (isPgn) {
+          newGame.loadPgn(trimmed);
+          const history = newGame.history({ verbose: true });
+          const headers = newGame.header();
+          const headerFen = headers.FEN || undefined;
+          const temp = new Chess(headerFen);
+          initFen = temp.fen();
 
-        for (const move of history) {
-          const beforeFen = temp.fen();
-          try {
-            const played = temp.move(move);
-            newUndoStack.push({ fen: beforeFen, san: played.san });
-          } catch {
-            break;
+          for (const move of history) {
+            const beforeFen = temp.fen();
+            try {
+              const played = temp.move(move);
+              newUndoStack.push({ fen: beforeFen, san: played.san });
+            } catch {
+              break;
+            }
           }
+
+          if (history.length > 0) {
+            const last = history[history.length - 1];
+            lastMoveObj = { from: last.from, to: last.to };
+          }
+        } else {
+          newGame.load(trimmed);
+          initFen = newGame.fen();
         }
 
-        if (history.length > 0) {
-          const last = history[history.length - 1];
-          lastMoveObj = { from: last.from, to: last.to };
-        }
-      } else {
-        newGame.load(trimmed);
-        initFen = newGame.fen();
-      }
-
-      const timer = window.setTimeout(() => {
         updateActiveSession((session) => ({
           ...session,
           fen: isPgn ? newGame.fen() : initFen,
@@ -939,14 +976,16 @@ function App() {
           redoStack: [],
           lastMove: lastMoveObj,
         }));
+        setSelectedSquare(null);
+        setPendingPromotion(null);
         setFenError('');
         setFenInput('');
-      }, 500);
+      } catch {
+        setFenError('Invalid FEN or PGN string');
+      }
+    }, 500);
 
-      return () => window.clearTimeout(timer);
-    } catch {
-      // Ignore partial or invalid FEN/PGN input until it becomes valid.
-    }
+    return () => window.clearTimeout(timer);
   }, [fenInput, updateActiveSession]);
 
   const handleCopyFen = () => {
@@ -1047,39 +1086,13 @@ function App() {
     setIsSettingsOpen(false);
   }, []);
 
-  const makeBestMove = useCallback(() => {
-    if (!bestMoveUCI) {
-      return;
-    }
-
-    const currentFen = gameFenRef.current;
-    const gameCopy = new Chess(currentFen);
-
-    try {
-      const moveObj = gameCopy.move(bestMoveUCI);
-      updateActiveSession((session) => ({
-        ...session,
-        fen: gameCopy.fen(),
-        undoStack: [...session.undoStack, { fen: currentFen, san: moveObj.san }],
-        redoStack: [],
-        lastMove: { from: moveObj.from, to: moveObj.to },
-      }));
-    } catch (error) {
-      console.error('Failed to make best move:', bestMoveUCI, error);
-    }
-  }, [bestMoveUCI, updateActiveSession]);
-
-  const onDrop = useCallback(
-    ({ sourceSquare, targetSquare }: { sourceSquare: string; targetSquare: string | null }) => {
-      if (!targetSquare) {
-        return false;
-      }
-
+  const executeMove = useCallback(
+    (from: string, to: string, promotion: 'q' | 'r' | 'b' | 'n' = 'q') => {
       const currentFen = gameFenRef.current;
       const gameCopy = new Chess(currentFen);
 
       try {
-        const move = gameCopy.move({ from: sourceSquare, to: targetSquare, promotion: 'q' });
+        const move = gameCopy.move({ from, to, promotion });
         if (!move) {
           return false;
         }
@@ -1091,23 +1104,214 @@ function App() {
           redoStack: [],
           lastMove: { from: move.from, to: move.to },
         }));
+        setSelectedSquare(null);
+        setPendingPromotion(null);
         return true;
       } catch {
+        setSelectedSquare(null);
+        setPendingPromotion(null);
         return false;
       }
     },
     [updateActiveSession]
   );
 
-  const moveHistory = useMemo(() => undoStack.map((entry) => entry.san), [undoStack]);
+  const makeMoveUCI = useCallback(
+    (uciMove: string) => {
+      if (!uciMove || uciMove.length < 4) {
+        return;
+      }
+      const from = uciMove.slice(0, 2);
+      const to = uciMove.slice(2, 4);
+      const promo = (uciMove[4] || 'q') as 'q' | 'r' | 'b' | 'n';
+      executeMove(from, to, promo);
+    },
+    [executeMove]
+  );
+
+  const makeBestMove = useCallback(() => {
+    if (!bestMoveUCI) {
+      return;
+    }
+    makeMoveUCI(bestMoveUCI);
+  }, [bestMoveUCI, makeMoveUCI]);
+
+  const onDrop = useCallback(
+    ({ sourceSquare, targetSquare }: { sourceSquare: string; targetSquare: string | null }) => {
+      if (!targetSquare) {
+        return false;
+      }
+
+      const currentFen = gameFenRef.current;
+      const gameCopy = new Chess(currentFen);
+
+      try {
+        const legalMoves = gameCopy.moves({ square: sourceSquare as Square, verbose: true });
+        const move = legalMoves.find((m) => m.to === targetSquare);
+        if (!move) {
+          return false;
+        }
+
+        if (move.promotion) {
+          setPendingPromotion({ from: sourceSquare, to: targetSquare });
+          return false;
+        }
+
+        return executeMove(sourceSquare, targetSquare);
+      } catch {
+        return false;
+      }
+    },
+    [executeMove]
+  );
+
+  const onSquareClick = useCallback(
+    ({ square }: { piece: unknown; square: string }) => {
+      if (pendingPromotion) {
+        return;
+      }
+
+      if (!selectedSquare) {
+        const piece = game.get(square as Square);
+        if (piece && piece.color === game.turn()) {
+          setSelectedSquare(square);
+        }
+        return;
+      }
+
+      if (selectedSquare === square) {
+        setSelectedSquare(null);
+        return;
+      }
+
+      const pieceOnTarget = game.get(square as Square);
+      if (pieceOnTarget && pieceOnTarget.color === game.turn()) {
+        setSelectedSquare(square);
+        return;
+      }
+
+      try {
+        const legalMoves = game.moves({ square: selectedSquare as Square, verbose: true });
+        const move = legalMoves.find((m) => m.to === square);
+        if (!move) {
+          setSelectedSquare(null);
+          return;
+        }
+
+        if (move.promotion) {
+          setPendingPromotion({ from: selectedSquare, to: square });
+        } else {
+          executeMove(selectedSquare, square);
+        }
+      } catch {
+        setSelectedSquare(null);
+      }
+    },
+    [executeMove, game, pendingPromotion, selectedSquare]
+  );
+
+  const legalMovesForSelected = useMemo(() => {
+    if (!selectedSquare) {
+      return [];
+    }
+    try {
+      return game.moves({ square: selectedSquare as Square, verbose: true });
+    } catch {
+      return [];
+    }
+  }, [game, selectedSquare]);
+
+  const fullMoveHistory = useMemo(() => {
+    return [...undoStack, ...redoStack].map((entry) => entry.san);
+  }, [undoStack, redoStack]);
+
+  const activeMoveIndex = undoStack.length - 1;
+
+  const fullMoveReviews = useMemo(() => {
+    return [...undoStack, ...redoStack].map((entry) => entry.review);
+  }, [undoStack, redoStack]);
+
+  const handleSelectMove = useCallback(
+    (targetIndex: number) => {
+      setSelectedSquare(null);
+      setPendingPromotion(null);
+
+      updateActiveSession((session) => {
+        const allEntries = [...session.undoStack, ...session.redoStack];
+        if (allEntries.length === 0) {
+          return session;
+        }
+
+        const startFen = session.undoStack[0]?.fen ?? session.fen;
+        const tempGame = new Chess(startFen);
+
+        const target = Math.max(-1, Math.min(targetIndex, allEntries.length - 1));
+        const newUndoStack: HistEntry[] = [];
+        let lastMoveObj: { from: string; to: string } | null = null;
+
+        for (let i = 0; i <= target; i++) {
+          const entry = allEntries[i];
+          const beforeFen = tempGame.fen();
+          try {
+            const played = tempGame.move(entry.san);
+            newUndoStack.push({ fen: beforeFen, san: played.san, review: entry.review });
+            if (i === target) {
+              lastMoveObj = { from: played.from, to: played.to };
+            }
+          } catch {
+            break;
+          }
+        }
+
+        const newRedoStack: HistEntry[] = allEntries.slice(newUndoStack.length);
+
+        return {
+          ...session,
+          fen: tempGame.fen(),
+          undoStack: newUndoStack,
+          redoStack: newRedoStack,
+          lastMove: lastMoveObj,
+        };
+      });
+    },
+    [updateActiveSession]
+  );
+
+  const engineLines: EngineLineDisplay[] = useMemo(() => {
+    if (game.isGameOver() || multiPvs.length === 0) {
+      return [];
+    }
+
+    return multiPvs.map((line) => {
+      let evalStr = '';
+      if (line.mate !== undefined) {
+        const color = line.mate > 0 ? 'M' : '-M';
+        evalStr = `${color}${Math.abs(line.mate)}`;
+      } else if (line.cp !== undefined) {
+        const val = (line.cp / 100).toFixed(2);
+        evalStr = line.cp > 0 ? `+${val}` : val;
+      }
+
+      const sanMoves = uciLineToSan(game.fen(), line.pv.slice(0, 5));
+      const uciMove = line.pv[0] || '';
+
+      return {
+        rank: line.multipv,
+        evalStr,
+        sanMoves,
+        uciMove,
+      };
+    });
+  }, [game, multiPvs]);
+
   const lastEntry = undoStack.at(-1);
   const lastVerdict = lastEntry?.review
     ? { text: describeReview(lastEntry.san, lastEntry.review), grade: lastEntry.review.grade }
     : null;
 
   useEffect(() => {
-    moveHistoryRef.current = moveHistory;
-  }, [moveHistory]);
+    moveHistoryRef.current = fullMoveHistory;
+  }, [fullMoveHistory]);
 
   const gameStatus = useMemo(() => {
     if (game.isCheckmate()) {
@@ -1172,6 +1376,28 @@ function App() {
       styles[lastMove.to] = { backgroundColor: 'rgba(255, 255, 100, 0.55)' };
     }
 
+    if (selectedSquare) {
+      styles[selectedSquare] = {
+        backgroundColor: 'rgba(91, 141, 239, 0.45)',
+        boxShadow: 'inset 0 0 0 3px #5b8def',
+      };
+
+      for (const m of legalMovesForSelected) {
+        const isCapture = Boolean(m.captured || m.san.includes('x'));
+        if (isCapture) {
+          styles[m.to] = {
+            background: 'radial-gradient(circle, transparent 55%, rgba(239, 68, 68, 0.6) 56%)',
+            borderRadius: '50%',
+          };
+        } else {
+          styles[m.to] = {
+            background: 'radial-gradient(circle, rgba(91, 141, 239, 0.65) 25%, transparent 26%)',
+            borderRadius: '50%',
+          };
+        }
+      }
+    }
+
     if (game.isCheck()) {
       const board = game.board();
       const turn = game.turn();
@@ -1185,9 +1411,13 @@ function App() {
     }
 
     return styles;
-  }, [lastMove, game]);
+  }, [lastMove, selectedSquare, legalMovesForSelected, game]);
 
   const arrows = useMemo(() => {
+    if (game.isGameOver()) {
+      return [];
+    }
+
     const list: Array<{ startSquare: string; endSquare: string; color: string }> = [];
 
     if (multiPvs.length === 0 && bestMoveUCI && bestMoveUCI.length >= 4) {
@@ -1239,7 +1469,7 @@ function App() {
       seen.add(key);
       return true;
     });
-  }, [bestMoveUCI, multiPvs]);
+  }, [bestMoveUCI, game, multiPvs]);
 
   const memoizedChessboard = useMemo(
     () => (
@@ -1249,6 +1479,7 @@ function App() {
           position: game.fen(),
           boardOrientation,
           onPieceDrop: onDrop,
+          onSquareClick,
           darkSquareStyle: { backgroundColor: 'var(--board-dark)' },
           lightSquareStyle: { backgroundColor: 'var(--board-light)' },
           dropSquareStyle: { boxShadow: 'inset 0 0 1px 6px rgba(255,255,255,0.75)' },
@@ -1259,7 +1490,7 @@ function App() {
         }}
       />
     ),
-    [activeSessionId, arrows, boardOrientation, game, onDrop, squareStyles]
+    [activeSessionId, arrows, boardOrientation, game, onDrop, onSquareClick, squareStyles]
   );
 
   return (
@@ -1290,7 +1521,9 @@ function App() {
         onReset={handleReset}
         onOpenSettings={() => setIsSettingsOpen(true)}
         fenError={fenError}
-        moveHistory={moveHistory}
+        moveHistory={fullMoveHistory}
+        activeMoveIndex={activeMoveIndex}
+        onSelectMove={handleSelectMove}
         engineDepth={engineDepth}
         setEngineDepth={setEngineDepth}
         engineElo={engineElo}
@@ -1299,7 +1532,7 @@ function App() {
         aiCoachEnabled={aiCoachEnabled}
         setAiCoachEnabled={setAiCoachEnabled}
         liveSlot={<LivePanel controller={liveController} live={liveState} verdict={lastVerdict} />}
-        moveReviews={undoStack.map((entry) => entry.review)}
+        moveReviews={fullMoveReviews}
         coachProps={{
           evaluation,
           bestMoveSAN,
@@ -1313,10 +1546,12 @@ function App() {
           gameStatus,
           makeBestMove,
           isAiSummaryEnabled: aiCoachEnabled,
+          engineLines,
+          onPlayMoveUCI: makeMoveUCI,
         }}
       />
 
-      <div className="main-board glass-panel">
+      <div className="main-board">
         <SessionTabs
           sessions={sessions}
           activeId={activeSessionId}
@@ -1345,14 +1580,32 @@ function App() {
             </div>
             {memoizedChessboard}
           </div>
+          {pendingPromotion && (
+            <PromotionModal
+              color={game.turn()}
+              onSelect={(piece) => executeMove(pendingPromotion.from, pendingPromotion.to, piece)}
+              onCancel={() => {
+                setPendingPromotion(null);
+                setSelectedSquare(null);
+              }}
+            />
+          )}
         </div>
         <div className="fen-display-row">
-          <input type="text" readOnly value={game.fen()} className="premium-input fen-readonly" />
-          <div style={{ display: 'flex', gap: '8px' }}>
-            <button className="btn-primary copy-btn" onClick={handleCopyFen}>
+          <input
+            type="text"
+            id="fen-readonly-display"
+            name="currentFen"
+            aria-label="Current board FEN notation"
+            readOnly
+            value={game.fen()}
+            className="premium-input fen-readonly"
+          />
+          <div className="fen-actions">
+            <button className="btn-secondary copy-btn" onClick={handleCopyFen}>
               <FaCopy /> {copied ? 'Copied!' : 'Copy FEN'}
             </button>
-            <button className="btn-primary copy-btn" onClick={handleCopyPgn}>
+            <button className="btn-secondary copy-btn" onClick={handleCopyPgn}>
               <FaCopy /> {copiedPgn ? 'Copied!' : 'Copy PGN'}
             </button>
           </div>

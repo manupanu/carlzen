@@ -1,5 +1,12 @@
 import { FaRobot } from 'react-icons/fa';
 
+export interface EngineLineDisplay {
+  rank: number;
+  evalStr: string;
+  sanMoves: string[];
+  uciMove: string;
+}
+
 interface CoachPanelProps {
   evaluation: string;
   bestMoveSAN: string;
@@ -10,9 +17,11 @@ interface CoachPanelProps {
   analysisProgress: number;
   analysisProgressLabel: string;
   isEngineReady: boolean;
-  gameStatus: string;         // '', 'check', 'checkmate', 'stalemate', 'draw'
+  gameStatus: string; // '', 'check', 'checkmate', 'stalemate', 'draw'
   makeBestMove: () => void;
   isAiSummaryEnabled: boolean;
+  engineLines?: EngineLineDisplay[];
+  onPlayMoveUCI?: (uci: string) => void;
 }
 
 const STATUS_LABELS: Record<string, { label: string; className: string }> = {
@@ -35,6 +44,8 @@ export function CoachPanel({
   gameStatus,
   makeBestMove,
   isAiSummaryEnabled,
+  engineLines,
+  onPlayMoveUCI,
 }: CoachPanelProps) {
   const statusInfo = STATUS_LABELS[gameStatus];
 
@@ -80,6 +91,28 @@ export function CoachPanel({
           >
             <FaRobot /> Play Best Move
           </button>
+
+          {engineLines && engineLines.length > 0 && (
+            <div className="engine-variations-box">
+              <div className="engine-variations-header">Top Engine Lines</div>
+              <div className="engine-variations-list">
+                {engineLines.map((line) => (
+                  <button
+                    key={line.rank}
+                    type="button"
+                    className="engine-variation-row"
+                    onClick={() => onPlayMoveUCI?.(line.uciMove)}
+                    title={`Play ${line.sanMoves[0] || line.uciMove}`}
+                  >
+                    <span className={`engine-variation-rank rank-${line.rank}`}>{line.rank}</span>
+                    <span className="engine-variation-eval">{line.evalStr}</span>
+                    <span className="engine-variation-san">{line.sanMoves.join(' ')}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {isAiSummaryEnabled && (
             <div className="ai-advice-container" aria-live="polite" aria-busy={isCoaching}>
               {isCoaching && !coachAdvice ? (

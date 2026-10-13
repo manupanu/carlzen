@@ -10,6 +10,8 @@ interface SidebarProps {
   onOpenSettings: () => void;
   fenError: string;
   moveHistory: string[];
+  activeMoveIndex?: number;
+  onSelectMove?: (index: number) => void;
   /** Review of each move in `moveHistory` (same order), where known. */
   moveReviews?: (MoveReview | undefined)[];
   engineDepth: number;
@@ -31,6 +33,8 @@ export function Sidebar({
   onOpenSettings,
   fenError,
   moveHistory,
+  activeMoveIndex = -1,
+  onSelectMove,
   moveReviews = [],
   engineDepth,
   setEngineDepth,
@@ -51,48 +55,157 @@ export function Sidebar({
   }, [moveHistory.length]);
 
   return (
-    <div className="sidebar glass-panel">
+    <div className="sidebar">
       {/* Header */}
       <div className="header">
-        <div className="logo-shell">
-          <img src="/favicon.svg" alt="CarlZen Logo" className="logo" />
-        </div>
-        <div className="brand-block">
-          <div className="brand-row">
-            <h1>CarlZen</h1>
-            <button className="brand-settings-btn" onClick={onOpenSettings} title="Open settings" aria-label="Open settings">
-              <FaCog />
-            </button>
-          </div>
-        </div>
+        <img src="/favicon.svg" alt="" className="logo" />
+        <h1>CarlZen</h1>
+        <button className="brand-settings-btn" onClick={onOpenSettings} title="Open settings" aria-label="Open settings">
+          <FaCog />
+        </button>
       </div>
 
-      {/* Board Setup */}
+      {/* AI Coach */}
+      <div className="panel-content coach-section">
+        <div className="coach-header-row">
+          <h3>
+            <FaRobot /> Coach
+          </h3>
+          <label className="toggle-switch">
+            <input
+              type="checkbox"
+              id="ai-coach-toggle"
+              name="aiCoachToggle"
+              aria-label="Enable AI Coach advice"
+              checked={aiCoachEnabled}
+              onChange={(e) => setAiCoachEnabled(e.target.checked)}
+            />
+            <span className="toggle-slider" />
+          </label>
+        </div>
+        <CoachPanel {...coachProps} />
+      </div>
+
+      {/* Move History */}
+      {moveHistory.length > 0 && (
+        <div className="panel-content">
+          <div className="move-history-header">
+            <h3>Move History</h3>
+            {onSelectMove && (
+              <button
+                type="button"
+                className={`start-pos-btn ${activeMoveIndex === -1 ? 'active-move' : ''}`}
+                onClick={() => onSelectMove(-1)}
+                title="Jump to game start"
+                aria-label="Jump to start of game"
+              >
+                Start
+              </button>
+            )}
+          </div>
+          <div className="move-history" ref={historyRef}>
+            {Array.from({ length: Math.ceil(moveHistory.length / 2) }, (_, i) => {
+              const whiteIndex = i * 2;
+              const blackIndex = i * 2 + 1;
+              return (
+                <div key={i} className="move-pair">
+                  <span className="move-number">{i + 1}.</span>
+                  <span
+                    className={`move-san grade-${moveReviews[whiteIndex]?.grade ?? 'none'} ${activeMoveIndex === whiteIndex ? 'active-move' : ''}`}
+                    onClick={() => onSelectMove?.(whiteIndex)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSelectMove?.(whiteIndex);
+                      }
+                    }}
+                    title={`Jump to ${moveHistory[whiteIndex]}`}
+                    aria-label={`Move ${i + 1} White: ${moveHistory[whiteIndex]}`}
+                  >
+                    {moveHistory[whiteIndex]}
+                    {moveReviews[whiteIndex] && gradeSymbol(moveReviews[whiteIndex]!.grade)}
+                  </span>
+                  {moveHistory[blackIndex] && (
+                    <span
+                      className={`move-san grade-${moveReviews[blackIndex]?.grade ?? 'none'} ${activeMoveIndex === blackIndex ? 'active-move' : ''}`}
+                      onClick={() => onSelectMove?.(blackIndex)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onSelectMove?.(blackIndex);
+                        }
+                      }}
+                      title={`Jump to ${moveHistory[blackIndex]}`}
+                      aria-label={`Move ${i + 1} Black: ${moveHistory[blackIndex]}`}
+                    >
+                      {moveHistory[blackIndex]}
+                      {moveReviews[blackIndex] && gradeSymbol(moveReviews[blackIndex]!.grade)}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          {summary && (
+            <p className="review-summary">
+              Accuracy {summary.accuracy}% over {summary.moves} reviewed {summary.moves === 1 ? 'move' : 'moves'}
+              {(['inaccuracy', 'mistake', 'blunder'] as Grade[])
+                .filter((g) => summary.counts[g] > 0)
+                .map((g) => ` · ${summary.counts[g]} ${GRADE_TEXT[g].toLowerCase()}${summary.counts[g] === 1 ? '' : 's'}`)
+                .join('')}
+            </p>
+          )}
+        </div>
+      )}
+
+      {liveSlot}
+
+      {/* Position & engine */}
       <div className="panel-content">
         <h3>
-          <FaChessBoard /> Board Setup
+          <FaChessBoard /> Position
         </h3>
         <div className="input-group">
-          <input
-            type="text"
-            placeholder="Paste FEN or PGN here..."
-            value={fenInput}
-            onChange={(e) => setFenInput(e.target.value)}
-            className="premium-input"
-          />
-          {fenError && <p className="error-text">{fenError}</p>}
-          <button className="btn-secondary reset-btn" onClick={onReset}>
-            <FaTrash /> Reset Board
-          </button>
+          <div className="position-row">
+            <input
+              type="text"
+              id="fen-pgn-input"
+              name="fenInput"
+              placeholder="Paste FEN or PGN here..."
+              aria-label="FEN or PGN input"
+              value={fenInput}
+              onChange={(e) => setFenInput(e.target.value)}
+              className="premium-input"
+            />
+            <button className="btn-secondary reset-btn" onClick={onReset} title="Reset board" aria-label="Reset board">
+              <FaTrash /> Reset
+            </button>
+          </div>
+          {fenError && <p className="error-text" role="alert">{fenError}</p>}
+        </div>
+
+        <details className="engine-settings">
+          <summary>
+            Engine settings
+            <span className="engine-summary">
+              depth {engineDepth} · {engineElo ?? 'full strength'}
+            </span>
+          </summary>
 
           {/* Engine depth slider */}
           <div className="depth-control">
             <label className="depth-label" htmlFor="depth-slider">
-              Engine Depth
+              Depth
               <span className="depth-value">{engineDepth}</span>
             </label>
             <input
               id="depth-slider"
+              name="engineDepth"
+              aria-label="Engine Depth"
               type="range"
               min={1}
               max={25}
@@ -113,6 +226,8 @@ export function Sidebar({
             </label>
             <input
               id="elo-slider"
+              name="engineElo"
+              aria-label="Engine Strength Elo"
               type="range"
               min={eloRange.min}
               max={eloRange.max + 10}
@@ -128,61 +243,9 @@ export function Sidebar({
               <span>Casual</span><span>Full strength</span>
             </div>
           </div>
-        </div>
+        </details>
       </div>
 
-      {liveSlot}
-
-      {/* Move History */}
-      {moveHistory.length > 0 && (
-        <div className="panel-content">
-          <h3>Move History</h3>
-          <div className="move-history" ref={historyRef}>
-            {Array.from({ length: Math.ceil(moveHistory.length / 2) }, (_, i) => (
-              <div key={i} className="move-pair">
-                <span className="move-number">{i + 1}.</span>
-                <span className={`move-san grade-${moveReviews[i * 2]?.grade ?? 'none'}`}>
-                  {moveHistory[i * 2]}
-                  {moveReviews[i * 2] && gradeSymbol(moveReviews[i * 2]!.grade)}
-                </span>
-                {moveHistory[i * 2 + 1] && (
-                  <span className={`move-san grade-${moveReviews[i * 2 + 1]?.grade ?? 'none'}`}>
-                    {moveHistory[i * 2 + 1]}
-                    {moveReviews[i * 2 + 1] && gradeSymbol(moveReviews[i * 2 + 1]!.grade)}
-                  </span>
-                )}
-              </div>
-            ))}
-          </div>
-          {summary && (
-            <p className="review-summary">
-              Accuracy {summary.accuracy}% over {summary.moves} reviewed {summary.moves === 1 ? 'move' : 'moves'}
-              {(['inaccuracy', 'mistake', 'blunder'] as Grade[])
-                .filter((g) => summary.counts[g] > 0)
-                .map((g) => ` · ${summary.counts[g]} ${GRADE_TEXT[g].toLowerCase()}${summary.counts[g] === 1 ? '' : 's'}`)
-                .join('')}
-            </p>
-          )}
-        </div>
-      )}
-
-      {/* AI Coach */}
-      <div className="panel-content coach-section">
-        <div className="coach-header-row">
-          <h3>
-            <FaRobot /> AI Summary
-          </h3>
-          <label className="toggle-switch">
-            <input
-              type="checkbox"
-              checked={aiCoachEnabled}
-              onChange={(e) => setAiCoachEnabled(e.target.checked)}
-            />
-            <span className="toggle-slider" />
-          </label>
-        </div>
-        <CoachPanel {...coachProps} />
-      </div>
     </div>
   );
 }

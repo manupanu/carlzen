@@ -1,8 +1,13 @@
+import { useState } from 'react';
 import { FaPlus, FaTimes } from 'react-icons/fa';
 
 import type { MoveReview } from './live/review';
 
-export interface HistEntry { fen: string; san: string; review?: MoveReview; }
+export interface HistEntry {
+  fen: string;
+  san: string;
+  review?: MoveReview;
+}
 
 export interface Session {
   id: string;
@@ -25,11 +30,20 @@ interface SessionTabsProps {
 }
 
 export function SessionTabs({ sessions, activeId, onSelect, onAdd, onClose, onRename }: SessionTabsProps) {
-  const rename = (session: Session) => {
-    const newName = prompt('Rename game:', session.name);
-    if (newName && newName.trim()) {
-      onRename(session.id, newName.trim());
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState<string>('');
+
+  const startRename = (session: Session) => {
+    setEditingId(session.id);
+    setEditingName(session.name);
+  };
+
+  const submitRename = (session: Session) => {
+    const trimmed = editingName.trim();
+    if (trimmed && trimmed !== session.name) {
+      onRename(session.id, trimmed);
     }
+    setEditingId(null);
   };
 
   return (
@@ -43,6 +57,7 @@ export function SessionTabs({ sessions, activeId, onSelect, onAdd, onClose, onRe
           aria-selected={session.id === activeId}
           onClick={() => onSelect(session.id)}
           onKeyDown={(e) => {
+            if (editingId === session.id) return;
             if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
               e.preventDefault();
               e.stopPropagation();
@@ -58,18 +73,48 @@ export function SessionTabs({ sessions, activeId, onSelect, onAdd, onClose, onRe
               onSelect(session.id);
             } else if (e.key === 'F2') {
               e.preventDefault();
-              rename(session);
+              startRename(session);
             }
           }}
           onDoubleClick={(e) => {
             e.stopPropagation();
-            rename(session);
+            startRename(session);
           }}
           title="Double-click or press F2 to rename"
         >
-          <span className="tab-name">{session.name}</span>
+          {editingId === session.id ? (
+            <input
+              type="text"
+              id={`tab-rename-input-${session.id}`}
+              name="tabRename"
+              aria-label="Rename game session tab"
+              className="tab-rename-input"
+              value={editingName}
+              autoFocus
+              onChange={(e) => setEditingName(e.target.value)}
+              onBlur={() => submitRename(session)}
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  submitRename(session);
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setEditingId(null);
+                }
+              }}
+            />
+          ) : (
+            <span className="tab-name">{session.name}</span>
+          )}
           {sessions.length > 1 && (
-            <button className="tab-close" onClick={(e) => onClose(session.id, e)} title="Close game" aria-label={`Close ${session.name}`}>
+            <button
+              className="tab-close"
+              onClick={(e) => onClose(session.id, e)}
+              title="Close game"
+              aria-label={`Close ${session.name}`}
+            >
               <FaTimes />
             </button>
           )}

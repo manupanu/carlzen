@@ -3,6 +3,18 @@
 ## Unreleased
 
 ### Changed
+- **Simpler, calmer look.** Flat dark surfaces replace the glass panels, gradients and glow; one accent colour,
+  sentence-case labels and plainer text. The sidebar now starts with the coach (best move shown large, with the
+  explanation below), then Watch Screen and the position; the depth and Elo sliders sit in a collapsed "Engine
+  settings" row that shows their current values. The board gets more room (slim evaluation bar, pill tabs,
+  quieter Copy FEN / Copy PGN buttons), and on phones the board has no extra padding.
+- **The AI coach uses Groq by default** (`llama-3.3-70b-versatile` at `https://api.groq.com/openai/v1`). Set
+  `GROQ_API_KEY`; `OPENAI_API_KEY` is still read as a fallback. To keep using OpenAI set `AI_BASE_URL` to
+  `https://api.openai.com/v1` and `AI_MODEL` (for example `gpt-4o`).
+- **Better move explanations.** The coach is now given facts worked out from the position (who moves, what the
+  move does, what it newly attacks, material, the opponent's best reply, how much worse the next best move is,
+  the evaluation in words) and a stricter prompt asking for the main idea, the opponent's answer and why the
+  alternatives are worse, in 3-4 sentences without engine jargon.
 - The Docker image workflow now only runs for tagged commits (`v*`); it no longer builds on pushes to `main`
   or on pull requests (lint, tests and the build still run for those in the CI workflow). `latest` is set by
   stable tags, not by `main`.

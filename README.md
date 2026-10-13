@@ -23,7 +23,7 @@
 ### Prerequisites
 
 - [Node.js](https://nodejs.org/) (v24 or higher recommended)
-- An [OpenAI API Key](https://platform.openai.com/api-keys)
+- A [Groq API key](https://console.groq.com/keys) (free tier available), or a key for any OpenAI-compatible provider
 
 ### Installation
 
@@ -45,13 +45,13 @@
    ```
    Open `.env` and add your API key and optionally configure the model and endpoint:
    ```env
-   OPENAI_API_KEY=your_api_key_here
+   GROQ_API_KEY=your_api_key_here
 
-   # Optional: override the model (default: gpt-4o)
-   # AI_MODEL=gpt-4o
+   # Optional: override the model (default: llama-3.3-70b-versatile)
+   # AI_MODEL=llama-3.3-70b-versatile
 
-   # Optional: use an OpenAI-compatible provider such as Groq
-   # AI_BASE_URL=https://api.groq.com/openai/v1
+   # Optional: use another OpenAI-compatible provider (default: Groq)
+   # AI_BASE_URL=https://api.openai.com/v1
    ```
    `NODE_ENV` is managed by Docker/your run mode and should not be added to `.env`.
 
@@ -93,13 +93,13 @@ For easy deployment, you can use Docker and Docker Compose. This setup bundles t
 
 1. **Set your API key** in a `.env` file:
    ```env
-   OPENAI_API_KEY=your_api_key_here
+   GROQ_API_KEY=your_api_key_here
 
-   # Optional: override the model (default: gpt-4o)
-   # AI_MODEL=gpt-4o
+   # Optional: override the model (default: llama-3.3-70b-versatile)
+   # AI_MODEL=llama-3.3-70b-versatile
 
-   # Optional: use an OpenAI-compatible provider such as Groq
-   # AI_BASE_URL=https://api.groq.com/openai/v1
+   # Optional: use another OpenAI-compatible provider (default: Groq)
+   # AI_BASE_URL=https://api.openai.com/v1
    ```
    `NODE_ENV` is handled by Docker/your runtime and should not be set in this file.
 
@@ -118,17 +118,17 @@ For easy deployment, you can use Docker and Docker Compose. This setup bundles t
 
 2. **Run the container:**
    ```bash
-   docker run -d -p 8080:80 -e OPENAI_API_KEY=your_api_key_here carlzen
+   docker run -d -p 8080:80 -e GROQ_API_KEY=your_api_key_here carlzen
    ```
 
 ## 🛠️ Tech Stack
 
 - **Frontend**: React 19 + TypeScript + Vite
-- **Backend Proxy**: Node.js + Express (Handles secure OpenAI API requests)
+- **Backend Proxy**: Node.js + Express (Handles secure AI API requests)
 - **Chess Logic**: [chess.js](https://github.com/jhlywa/chess.js)
 - **Board UI**: [react-chessboard](https://github.com/Clariity/react-chessboard)
 - **Chess Engine**: [Stockfish 19 (WASM)](https://github.com/official-stockfish/Stockfish)
-- **AI Feedback**: [OpenAI API (GPT-4o)](https://openai.com/api/)
+- **AI Feedback**: [Groq](https://groq.com/) by default, any OpenAI-compatible API works
 - **Styling**: Vanilla CSS (Premium Glassmorphism Design)
 - **Tests**: [Vitest](https://vitest.dev/)
 

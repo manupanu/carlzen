@@ -85,6 +85,9 @@ export function SettingsSheet({
             </div>
             <input
               type="text"
+              id="settings-sync-token"
+              name="syncToken"
+              aria-label="Cross-device sync token"
               placeholder="Sync token (min. 16 characters)..."
               value={syncToken}
               onChange={(event) => setSyncToken(event.target.value)}
@@ -117,10 +120,13 @@ export function SettingsSheet({
               <button className="btn-secondary" onClick={onExportSessions}>
                 Export games
               </button>
-              <label className="btn-secondary import-btn">
+              <label className="btn-secondary import-btn" htmlFor="settings-import-file">
                 <FaUpload /> Import games
                 <input
                   type="file"
+                  id="settings-import-file"
+                  name="importFile"
+                  aria-label="Import games from JSON backup"
                   accept="application/json"
                   onChange={(event) => {
                     const file = event.target.files?.[0];

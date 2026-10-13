@@ -5,7 +5,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import rateLimit from 'express-rate-limit';
-import { formatCoachRequest } from './coachPrompt.js';
+import { COACH_SYSTEM_PROMPT, formatCoachRequest } from './coachPrompt.js';
 import { ThinkFilter } from './thinkFilter.js';
 import { readSyncState, writeSyncState } from './syncStore.js';
 
@@ -23,12 +23,17 @@ if (process.env.NODE_ENV !== 'production') {
 }
 app.use(express.json({ limit: '1mb' }));
 
+// Groq is the default provider; any OpenAI-compatible endpoint works through AI_BASE_URL.
+// OPENAI_API_KEY is still read as a fallback so existing setups keep their key.
+const DEFAULT_BASE_URL = 'https://api.groq.com/openai/v1';
+const DEFAULT_MODEL = 'llama-3.3-70b-versatile';
+
 const openai = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY,
-  ...(process.env.AI_BASE_URL ? { baseURL: process.env.AI_BASE_URL } : {}),
+  apiKey: process.env.GROQ_API_KEY || process.env.OPENAI_API_KEY,
+  baseURL: process.env.AI_BASE_URL || DEFAULT_BASE_URL,
 });
 
-const aiModel = process.env.AI_MODEL || 'gpt-4o';
+const aiModel = process.env.AI_MODEL || DEFAULT_MODEL;
 
 const limit = (perMinute: number) =>
   rateLimit({ windowMs: 60_000, limit: perMinute, standardHeaders: 'draft-7', legacyHeaders: false });
@@ -68,19 +73,9 @@ app.post('/api/coach', async (req, res) => {
     const promptBody = formatCoachRequest(req.body as Record<string, unknown>);
     const stream = await openai.chat.completions.create({
       model: aiModel,
+      temperature: 0.3,
       messages: [
-        {
-          role: 'system',
-          content: `
-          You are CarlZen, a chess coach explaining Stockfish's recommendation to a human.
-          The engine data is authoritative. Do not recalculate the position from scratch and do not guess tactics or lines beyond the supplied engine context.
-          Explain why the best move makes sense using the evaluation and principal variations provided.
-          Focus on 1-2 concrete ideas: immediate tactical point, strategic improvement, or the plan the move enables.
-          If the data indicates a forcing line or mate, mention that directly and plainly.
-          Keep the answer to 2-4 concise sentences, plain text only, no markdown, no bullet points, no prefacing, no internal reasoning, and no XML-like reasoning tags.
-          If the engine data is limited, be honest and explain only what is supported by the supplied lines and eval.
-          `,
-        },
+        { role: 'system', content: COACH_SYSTEM_PROMPT },
         {
           role: 'user',
           content: `Explain why Stockfish recommends this move.\n\n${promptBody}`,
@@ -105,7 +100,7 @@ app.post('/api/coach', async (req, res) => {
     if (rest) res.write(rest);
     res.end();
   } catch (error: unknown) {
-    console.error('OpenAI API Error:', error);
+    console.error('AI API Error:', error);
     if (res.headersSent) {
       res.end();
     } else {
