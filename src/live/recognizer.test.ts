@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calibrate, recognizeBoard, squareFeatures } from './recognizer';
+import { calibrate, recognizeBoard, squareBackground, squareFeatures } from './recognizer';
 import { START, render, rows, squareSpot } from './testHelpers';
 
 describe('squareFeatures', () => {
@@ -120,5 +120,35 @@ describe('robustness', () => {
       }
     }
     expect(wrong).toBe(0);
+  });
+
+  it('handles non-square images without reading out of bounds', () => {
+    const w = 160;
+    const h = 80;
+    const data = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h; i++) {
+      data[i * 4] = 200;
+      data[i * 4 + 1] = 180;
+      data[i * 4 + 2] = 160;
+      data[i * 4 + 3] = 255;
+    }
+    const img = { data, width: w, height: h };
+    expect(squareBackground(img, 7, 7)).toEqual([200, 180, 160]);
+    const f = squareFeatures(img, 7, 7);
+    expect(f.coverage).toBe(0);
+    expect(Number.isFinite(f.bgLuma)).toBe(true);
+  });
+
+  it('does not overflow bin counters on large squares (256x256 px per square)', () => {
+    const w = 2048;
+    const h = 2048;
+    const data = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h; i++) {
+      data[i * 4] = 120;
+      data[i * 4 + 1] = 160;
+      data[i * 4 + 2] = 90;
+      data[i * 4 + 3] = 255;
+    }
+    expect(squareBackground({ data, width: w, height: h }, 0, 0)).toEqual([120, 160, 90]);
   });
 });

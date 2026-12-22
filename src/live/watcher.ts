@@ -38,6 +38,7 @@ export class Watcher {
 
   /** The position was changed from outside (side-to-move toggle). */
   override(fen: string, flipped: boolean) {
+    this.stabilizer.reset();
     this.lastKey = this.key(fen, flipped);
     this.tracker.commit(fen, flipped);
   }

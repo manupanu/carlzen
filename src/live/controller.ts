@@ -44,11 +44,20 @@ const VERIFY_MS = 8000;
 /** Ticks of garbage readings before the board is considered lost (and searched for again). */
 const LOST_TICKS = 6;
 const START_GRID = 'rnbqkbnr/pppppppp/......../......../......../......../PPPPPPPP/RNBQKBNR';
+const START_CELLS = START_GRID.split('/').map((row) => [...row].map((ch) => (ch === '.' ? null : ch)));
 
 const moved = (a: Region, b: Region) =>
   Math.abs(a.x - b.x) > 0.004 || Math.abs(a.y - b.y) > 0.004 || Math.abs(a.w - b.w) > 0.004;
 
-const gridPlacement = (r: Reading) => r.grid.map((row) => row.map((p) => p ?? '.').join('')).join('/');
+const gridFromPlacement = (placement: string): (string | null)[][] =>
+  placement.split('/').map((row) => {
+    const out: (string | null)[] = [];
+    for (const ch of row) {
+      if (/\d/.test(ch)) for (let i = 0; i < Number(ch); i++) out.push(null);
+      else out.push(ch);
+    }
+    return out;
+  });
 
 /** True when the outer ranks are full and the middle is empty. */
 const looksLikeStart = (screen: ScreenReading) => {
@@ -61,6 +70,21 @@ const looksLikeStart = (screen: ScreenReading) => {
     else innerEmpty += empty ? 1 : 0;
   }
   return outerFull >= 30 && innerEmpty >= 30;
+};
+
+/** True when the reading matches the start position (ignoring up to 2 unknown squares such as a cursor). */
+const matchesStart = (screen: ScreenReading, flipped: boolean) => {
+  const read = orient(screen, flipped);
+  let unknownMismatches = 0;
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      if (read.grid[r][c] === START_CELLS[r][c]) continue;
+      if (!read.unknown[r * 8 + c]) return false;
+      unknownMismatches++;
+      if (unknownMismatches > 2) return false;
+    }
+  }
+  return true;
 };
 
 /**
@@ -79,7 +103,7 @@ export class LiveController {
   private debug = false;
   private selecting = false;
 
-  private lastDetect = 0;
+  private lastDetect = -Infinity;
   private lastAutoCalibrate = 0;
   private lostTicks = 0;
   private boardFound = false;
@@ -94,6 +118,7 @@ export class LiveController {
   private debugData: { labels: string[]; unknown: boolean[] } | null = null;
 
   private ticker: Worker | null = null;
+  private tickerUrl: string | null = null;
   private fallbackTimer: ReturnType<typeof setInterval> | undefined;
   private raf = 0;
   private canvas: HTMLCanvasElement | null = null;
@@ -129,9 +154,10 @@ export class LiveController {
   getState = () => this.state;
 
   private snapshotState(): LiveState {
-    const sharing = this.capture.active;
+    const sharing = this.capture.streaming;
     let status = this.message;
     if (!sharing) status = this.captureError ? `Screen capture failed: ${this.captureError}` : 'Not sharing';
+    else if (!this.capture.active) status = 'Waiting for the first frame…';
     else if (this.paused) status = 'Paused';
     else if (!status) status = 'Watching the board';
     return {
@@ -167,6 +193,8 @@ export class LiveController {
 
   /** Starts the timers; call from an effect and pair with `unmount`. */
   mount() {
+    this.stopTicker();
+    cancelAnimationFrame(this.raf);
     this.startTicker();
     const paint = () => {
       this.draw();
@@ -177,30 +205,42 @@ export class LiveController {
   }
 
   unmount() {
-    this.ticker?.terminate();
-    this.ticker = null;
-    clearInterval(this.fallbackTimer);
+    this.stopTicker();
     cancelAnimationFrame(this.raf);
+    this.raf = 0;
     document.removeEventListener('visibilitychange', this.onVisibility);
     this.capture.stop();
+    this.resetSession();
   }
 
   private onVisibility = () => this.publish();
+
+  private stopTicker() {
+    this.ticker?.terminate();
+    this.ticker = null;
+    if (this.tickerUrl) {
+      URL.revokeObjectURL(this.tickerUrl);
+      this.tickerUrl = null;
+    }
+    clearInterval(this.fallbackTimer);
+    this.fallbackTimer = undefined;
+  }
 
   /**
    * Ticks come from a worker: browsers slow main-thread timers right down (to once a minute) for pages that
    * are hidden or in the background, which would make detection silently stop.
    */
   private startTicker() {
+    this.stopTicker();
     const fallback = () => {
-      clearInterval(this.fallbackTimer);
+      this.stopTicker();
       this.fallbackTimer = setInterval(() => this.tick(), TICK_MS);
     };
     try {
-      const url = URL.createObjectURL(
+      this.tickerUrl = URL.createObjectURL(
         new Blob([`setInterval(() => postMessage(0), ${TICK_MS});`], { type: 'text/javascript' }),
       );
-      this.ticker = new Worker(url);
+      this.ticker = new Worker(this.tickerUrl);
       this.ticker.onmessage = () => this.tick();
       this.ticker.onerror = fallback;
     } catch {
@@ -208,16 +248,45 @@ export class LiveController {
     }
   }
 
+  private resetSession() {
+    this.region = null;
+    this.manualRegion = false;
+    this.boardFound = false;
+    this.lostTicks = 0;
+    this.lastDetect = -Infinity;
+    this.lastAutoCalibrate = 0;
+    this.message = '';
+    this.guessedTurn = false;
+    this.lastImg = null;
+    this.lastReading = null;
+    this.currentFen = null;
+    this.debugData = null;
+    this.selecting = false;
+    this.dragStart = null;
+    this.dragNow = null;
+    this.canvas?.classList.remove('selecting');
+    this.watcher.reset(this.calibration?.flipped);
+  }
+
   // --- user actions ---------------------------------------------------------------------------
 
   async start() {
-    if (this.capture.active) return;
+    if (this.capture.streaming) return;
     try {
       this.captureError = '';
-      await this.capture.start(() => this.publish());
-      this.manualRegion = false;
-      this.lastDetect = 0;
-      this.lostTicks = 0;
+      await this.capture.start(
+        () => {
+          this.resetSession();
+          this.publish();
+        },
+        () => this.publish(),
+      );
+      if (this.capture.streaming) {
+        this.manualRegion = false;
+        this.lastDetect = -Infinity;
+        this.lastTickAt = performance.now();
+        this.lostTicks = 0;
+      }
     } catch (e) {
       this.captureError = (e as Error).message || String(e);
     }
@@ -226,6 +295,7 @@ export class LiveController {
 
   stop() {
     this.capture.stop();
+    this.resetSession();
     this.publish();
   }
 
@@ -233,7 +303,8 @@ export class LiveController {
   findBoardNow() {
     this.manualRegion = false;
     if (!this.detectBoard()) this.setMessage('No board found in the shared window. Is the whole board visible?');
-    else this.setMessage('');
+    else if (this.calibration) this.setMessage('');
+    else this.publish();
   }
 
   /** The next drag on the preview draws the board region by hand. */
@@ -243,10 +314,25 @@ export class LiveController {
     this.publish();
   }
 
+  /** Cancels manual board selection without changing the current region. */
+  cancelSelect() {
+    this.selecting = false;
+    this.dragStart = null;
+    this.dragNow = null;
+    this.canvas?.classList.remove('selecting');
+    this.publish();
+  }
+
   calibrateNow() {
-    if (!this.region) return;
+    if (!this.region) {
+      this.setMessage('No board region yet. Wait for detection or use “Select board”.');
+      return;
+    }
     const img = this.capture.grabBoard(this.region);
-    if (!img) return;
+    if (!img) {
+      this.setMessage('Could not read the board region yet.');
+      return;
+    }
     try {
       this.calibrations = remember(this.calibrations, calibrate(img));
       this.useCalibration(this.calibrations[0]);
@@ -270,18 +356,17 @@ export class LiveController {
 
   /** Switches the side to move of the current position (when the guess was wrong). */
   flipTurn() {
-    if (!this.lastReading) return;
-    const read = this.lastReading;
     const fenNow = this.currentFen;
     if (!fenNow) return;
     const turn = fenNow.split(' ')[1] === 'w' ? ('b' as const) : ('w' as const);
     const resolved = resolvePosition({
-      grid: read.grid,
-      highlighted: read.highlighted,
+      grid: gridFromPlacement(fenNow.split(' ')[0]),
+      highlighted: this.lastReading?.highlighted ?? [],
       prevFen: null,
       override: turn,
     });
     if (resolved && resolved.source === 'manual') {
+      this.message = '';
       this.watcher.override(resolved.fen, this.lastFlipped);
       this.emit(resolved.fen, this.lastFlipped, false);
     } else {
@@ -291,15 +376,20 @@ export class LiveController {
 
   /** Downloads the board image and what was read from it, for bug reports. */
   snapshot() {
-    if (!this.lastImg || !this.calibration) return;
+    if (!this.lastImg) return;
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const canvas = document.createElement('canvas');
     canvas.width = this.lastImg.width;
     canvas.height = this.lastImg.height;
-    canvas
-      .getContext('2d')!
-      .putImageData(new ImageData(new Uint8ClampedArray(this.lastImg.data), this.lastImg.width, this.lastImg.height), 0, 0);
-    canvas.toBlob((png) => png && this.download(`carlzen-live-${stamp}.png`, png));
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.putImageData(
+        new ImageData(new Uint8ClampedArray(this.lastImg.data), this.lastImg.width, this.lastImg.height),
+        0,
+        0,
+      );
+      canvas.toBlob((png) => png && this.download(`carlzen-live-${stamp}.png`, png));
+    }
     const read = this.lastReading;
     const info = {
       fen: this.currentFen,
@@ -342,6 +432,10 @@ export class LiveController {
     this.calibration = cal;
     this.watcher.reset(cal?.flipped);
     this.lostTicks = 0;
+    this.guessedTurn = false;
+    this.currentFen = null;
+    this.lastReading = null;
+    this.debugData = null;
   }
 
   /** Looks for the board in the whole shared frame. Returns whether one was found. */
@@ -359,7 +453,11 @@ export class LiveController {
       w: found.size / frame.width,
       h: found.size / frame.height,
     };
-    if (!this.region || moved(this.region, r)) this.region = r;
+    if (!this.region || moved(this.region, r)) {
+      this.region = r;
+      this.lostTicks = 0;
+      if (this.message.startsWith('Lost the board')) this.message = '';
+    }
 
     // a board in a style seen before: use the calibration made for it
     const match = closestCalibration(this.calibrations, found.light, found.dark);
@@ -423,7 +521,8 @@ export class LiveController {
 
     // 2. is there a calibration for this board?
     if (!this.calibration) {
-      if (!this.autoCalibrate(img, now)) this.message = 'Show the starting position once so the pieces can be learned';
+      if (this.autoCalibrate(img, now)) this.message = '';
+      else this.message = 'Show the starting position once so the pieces can be learned';
       return;
     }
 
@@ -431,8 +530,11 @@ export class LiveController {
 
     // a start position that our calibration misreads means the board style changed: learn it again
     if (looksLikeStart(screen)) {
-      const reads = [false, true].some((f) => gridPlacement(orient(screen, f)) === START_GRID);
-      if (!reads) this.autoCalibrate(img, now);
+      const reads = [false, true].some((f) => matchesStart(screen, f));
+      if (!reads && this.autoCalibrate(img, now)) {
+        this.message = '';
+        return;
+      }
     }
 
     // 3. is the board still where we think it is?
@@ -481,16 +583,23 @@ export class LiveController {
     if (canvas === this.canvas) return;
     this.detachCanvas?.();
     this.detachCanvas = null;
+    this.dragStart = null;
+    this.dragNow = null;
     this.canvas = canvas;
     if (!canvas) return;
+    canvas.classList.toggle('selecting', this.selecting);
 
     const down = (e: PointerEvent) => {
       if (!this.selecting || !this.capture.active) return;
-      canvas.setPointerCapture(e.pointerId);
-      this.dragStart = this.dragNow = this.toFrame(e);
+      const pt = this.toFrame(e);
+      if (!pt) return;
+      canvas.setPointerCapture?.(e.pointerId);
+      this.dragStart = this.dragNow = pt;
     };
     const move = (e: PointerEvent) => {
-      if (this.dragStart) this.dragNow = this.toFrame(e);
+      if (!this.dragStart) return;
+      const pt = this.toFrame(e);
+      if (pt) this.dragNow = pt;
     };
     const up = () => {
       if (!this.dragStart || !this.dragNow) return;
@@ -501,40 +610,55 @@ export class LiveController {
         this.manualRegion = true;
         this.watcher.reset(this.calibration?.flipped);
         this.lostTicks = 0;
+        this.guessedTurn = false;
+        this.currentFen = null;
+        this.lastReading = null;
+        this.debugData = null;
       }
       this.selecting = false;
       canvas.classList.remove('selecting');
       this.publish();
     };
+    const cancel = () => {
+      this.dragStart = null;
+      this.dragNow = null;
+    };
     canvas.addEventListener('pointerdown', down);
     canvas.addEventListener('pointermove', move);
     canvas.addEventListener('pointerup', up);
+    canvas.addEventListener('pointercancel', cancel);
     this.detachCanvas = () => {
       canvas.removeEventListener('pointerdown', down);
       canvas.removeEventListener('pointermove', move);
       canvas.removeEventListener('pointerup', up);
+      canvas.removeEventListener('pointercancel', cancel);
     };
   }
 
   /** Pointer position as pixels of the video frame. */
-  private toFrame(e: PointerEvent) {
-    const rect = this.canvas!.getBoundingClientRect();
+  private toFrame(e: PointerEvent): { x: number; y: number } | null {
+    if (!this.canvas) return null;
+    const rect = this.canvas.getBoundingClientRect();
     const { videoWidth: vw, videoHeight: vh } = this.capture.video;
+    if (!rect.width || !rect.height || !vw || !vh) return null;
     return {
       x: ((e.clientX - rect.left) / rect.width) * vw,
       y: ((e.clientY - rect.top) / rect.height) * vh,
     };
   }
 
-  /** The dragged rectangle forced square (the board is square). */
+  /** The dragged rectangle forced square and clamped inside the video frame. */
   private dragRegion(): Region | null {
     if (!this.dragStart || !this.dragNow) return null;
     const { videoWidth: vw, videoHeight: vh } = this.capture.video;
+    if (!vw || !vh) return null;
     const dx = this.dragNow.x - this.dragStart.x;
     const dy = this.dragNow.y - this.dragStart.y;
-    const side = Math.max(Math.abs(dx), Math.abs(dy));
-    const x = dx < 0 ? this.dragStart.x - side : this.dragStart.x;
-    const y = dy < 0 ? this.dragStart.y - side : this.dragStart.y;
+    const side = Math.min(Math.max(Math.abs(dx), Math.abs(dy)), vw, vh);
+    const rawX = dx < 0 ? this.dragStart.x - side : this.dragStart.x;
+    const rawY = dy < 0 ? this.dragStart.y - side : this.dragStart.y;
+    const x = Math.max(0, Math.min(vw - side, rawX));
+    const y = Math.max(0, Math.min(vh - side, rawY));
     return { x: x / vw, y: y / vh, w: side / vw, h: side / vh };
   }
 

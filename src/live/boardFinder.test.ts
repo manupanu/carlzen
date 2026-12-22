@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findBoard } from './boardFinder';
+import { bestLattice, findBoard } from './boardFinder';
 import type { RGB } from './recognizer';
 import { START, page, render, rows, type RenderOptions } from './testHelpers';
 
@@ -118,6 +118,13 @@ describe('findBoard', () => {
       data[i * 4 + 2] = stripe + 20;
     }
     expect(findBoard({ data, width: w, height: h })).toBeNull();
+  });
+
+  it('returns null from bestLattice for non-positive spacing', () => {
+    const votes = new Float32Array(200).fill(50);
+    expect(bestLattice(votes, 0, 1)).toBeNull();
+    expect(bestLattice(votes, -10, 1)).toBeNull();
+    expect(bestLattice(votes, Number.NaN, 1)).toBeNull();
   });
 });
 

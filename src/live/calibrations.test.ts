@@ -1,13 +1,16 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { closestCalibration, loadCalibrations, remember } from './calibrations';
-import { CALIBRATION_VERSION, type Calibration, type RGB } from './recognizer';
+import { CALIBRATION_VERSION, TEMPLATE_SIZE, type Calibration, type RGB } from './recognizer';
+
+const emptyTemplates = () =>
+  Object.fromEntries(['P', 'N', 'B', 'R', 'Q', 'K', '.'].map((k) => [k, new Array(TEMPLATE_SIZE).fill(0)]));
 
 const cal = (light: RGB, dark: RGB): Calibration => ({
   version: CALIBRATION_VERSION,
   flipped: false,
   light,
   dark,
-  templates: {},
+  templates: emptyTemplates(),
   unknownThreshold: 10,
   colourPenalty: 15,
 });
@@ -53,5 +56,32 @@ describe('calibration library', () => {
     const loaded = loadCalibrations();
     expect(loaded).toHaveLength(1);
     expect(loaded[0].light).toEqual(green.light);
+  });
+
+  it('rejects corrupt or incomplete calibrations with the current version', () => {
+    const bad = [
+      { version: CALIBRATION_VERSION },
+      { ...green, flipped: 'no' },
+      { ...green, light: [255, 255] },
+      { ...green, dark: [0, 300, 0] },
+      { ...green, unknownThreshold: 0 },
+      { ...green, colourPenalty: Number.NaN },
+      { ...green, templates: {} },
+      { ...green, templates: { ...emptyTemplates(), P: [0, 1, 2] } },
+      { ...green, templates: { ...emptyTemplates(), Q: new Array(TEMPLATE_SIZE).fill(null) } },
+    ];
+    localStorage.setItem('coachmag.calibrations', JSON.stringify([...bad, green]));
+    const loaded = loadCalibrations();
+    expect(loaded).toHaveLength(1);
+    expect(loaded[0].light).toEqual(green.light);
+  });
+
+  it('deduplicates matching styles across current and legacy keys, preferring current', () => {
+    const newerGreen = cal([236, 236, 208], [119, 149, 86]);
+    remember([], newerGreen);
+    localStorage.setItem('coachmag.calibration', JSON.stringify(green));
+    const loaded = loadCalibrations();
+    expect(loaded).toHaveLength(1);
+    expect(loaded[0].light).toEqual(newerGreen.light);
   });
 });

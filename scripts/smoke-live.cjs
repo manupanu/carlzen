@@ -34,11 +34,12 @@ const check = (ok, what, detail = '') => {
 
 (async () => {
   const browser = await chromium.launch({ headless: true });
-  const ctx = await browser.newContext({ viewport: { width: 1400, height: 1000 } });
-  const page = await ctx.newPage();
-  const errors = [];
-  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-  page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+  try {
+    const ctx = await browser.newContext({ viewport: { width: 1400, height: 1000 } });
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+    page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
 
   await page.addInitScript(({ positions, textured }) => {
     localStorage.setItem('carlzen_welcome_dismissed', 'true');
@@ -144,7 +145,8 @@ const check = (ok, what, detail = '') => {
   await page.click('text=Share screen');
   await page.waitForTimeout(4500);
   check(/Watching the board/.test(await page.innerText('.live-status')), 'board found and watched', await page.innerText('.live-status'));
-  check(placementOf((await active()).fen) === POSITIONS.start, 'start position read');
+  const startSession = await active();
+  check(Boolean(startSession && placementOf(startSession.fen) === POSITIONS.start), 'start position read');
 
   const play = async (name, wait = 3500) => {
     await page.evaluate((n) => window.__setPosition(n), name);
@@ -153,16 +155,16 @@ const check = (ok, what, detail = '') => {
 
   await play('e4');
   let s = await active();
-  check(placementOf(s.fen) === POSITIONS.e4 && s.undoStack.map((e) => e.san).join() === 'e4', 'e4 recorded as a move');
+  check(Boolean(s && placementOf(s.fen) === POSITIONS.e4 && s.undoStack.map((e) => e.san).join() === 'e4'), 'e4 recorded as a move');
   await play('e5');
   await play('nf3');
   s = await active();
-  check(s.undoStack.map((e) => e.san).join() === 'e4,e5,Nf3', 'moves in history', s.undoStack.map((e) => e.san).join());
+  check(Boolean(s && s.undoStack.map((e) => e.san).join() === 'e4,e5,Nf3'), 'moves in history', s ? s.undoStack.map((e) => e.san).join() : 'missing session');
   check(/Evaluation/.test(await page.innerText('body')), 'engine analyses the live position');
 
   await play('e5');
   s = await active();
-  check(placementOf(s.fen) === POSITIONS.e5 && s.redoStack.length === 1, 'stepping back is an undo', `redo=${s.redoStack.length}`);
+  check(Boolean(s && placementOf(s.fen) === POSITIONS.e5 && s.redoStack.length === 1), 'stepping back is an undo', s ? `redo=${s.redoStack.length}` : 'missing session');
 
   // a blunder: 1.f3 e5 2.g4?? allows Qh4#
   await play('start');
@@ -170,9 +172,9 @@ const check = (ok, what, detail = '') => {
   await play('f3e5', 6000);
   await play('f3e5g4', 9000);
   s = await active();
-  const last = s.undoStack.at(-1);
-  check(s.undoStack.map((e) => e.san).join() === 'f3,e5,g4', 'second game recorded', s.undoStack.map((e) => e.san).join());
-  check(last && last.review && last.review.grade === 'blunder', 'g4 is graded a blunder and the grade is stored', JSON.stringify(last && last.review));
+  const last = s && s.undoStack.at(-1);
+  check(Boolean(s && s.undoStack.map((e) => e.san).join() === 'f3,e5,g4'), 'second game recorded', s ? s.undoStack.map((e) => e.san).join() : 'missing session');
+  check(Boolean(last && last.review && last.review.grade === 'blunder'), 'g4 is graded a blunder and the grade is stored', JSON.stringify(last && last.review));
   check(/Blunder: g4/.test(await page.innerText('.live-verdict').catch(() => '')), 'verdict shown in the Live panel');
   check(/g4\?\?/.test(await page.innerText('.move-history')), 'history is annotated with ??');
 
@@ -187,7 +189,9 @@ const check = (ok, what, detail = '') => {
 
   await page.screenshot({ path: SHOT });
   check(errors.length === 0, 'no console errors', JSON.stringify(errors));
-  await browser.close();
+  } finally {
+    await browser.close();
+  }
   console.log(failures ? `\n${failures} check(s) failed` : '\nall checks passed');
   process.exit(failures ? 1 : 0);
 })().catch((e) => {

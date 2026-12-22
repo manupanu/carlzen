@@ -27,7 +27,7 @@ export function applyLivePosition(session: Session, fen: string, orientation: 'w
       fen: undo.fen,
       orientation,
       undoStack: session.undoStack.slice(0, -1),
-      redoStack: [{ fen: session.fen, san: undo.san }, ...session.redoStack],
+      redoStack: [{ ...undo, fen: session.fen }, ...session.redoStack],
       lastMove: null,
     };
   }
@@ -38,7 +38,7 @@ export function applyLivePosition(session: Session, fen: string, orientation: 'w
       ...session,
       fen: redo.fen,
       orientation,
-      undoStack: [...session.undoStack, { fen: session.fen, san: redo.san }],
+      undoStack: [...session.undoStack, { ...redo, fen: session.fen }],
       redoStack: session.redoStack.slice(1),
       lastMove: null,
     };

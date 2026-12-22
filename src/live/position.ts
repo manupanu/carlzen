@@ -123,7 +123,9 @@ export function resolvePosition(opts: {
     }
     // stepped backwards: the position we came from is one legal move away
     const prevPlacement = placementOf(prevFen);
-    for (const turn of ['w', 'b'] as Color[]) {
+    const prevTurn = prevFen.split(' ')[1];
+    const turns: Color[] = prevTurn === 'w' ? ['b', 'w'] : ['w', 'b'];
+    for (const turn of turns) {
       const fen = buildFen(grid, turn);
       if (loadLegal(fen) && reaches(fen, prevPlacement)) return { fen, turn, source: 'move' };
     }

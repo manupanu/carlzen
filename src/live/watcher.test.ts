@@ -91,6 +91,20 @@ describe('Watcher never gets stuck', () => {
     expect(after && 'fen' in after && placement(after.fen)).toBe(placement(plies[2]));
   });
 
+  it('resets in-flight stabilizer state when overriding the turn', () => {
+    const [e4] = playing('e4');
+    const s = new Watcher(false);
+    show(s, new Chess().fen());
+    show(s, e4);
+    // prime stabilizer with one frame of the original turn
+    s.step(frame(e4));
+    const flipped = e4.replace(' b ', ' w ');
+    s.override(flipped, false);
+    // a single stale frame matching the pre-override turn must not immediately revert it
+    const res = s.step(frame(e4));
+    expect(res.kind).toBe('same');
+  });
+
   it('follows a short random game with a cursor, noise and highlights', () => {
     let seed = 5;
     const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32;

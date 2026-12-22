@@ -128,7 +128,7 @@ function ringSamples(img: Img, lum: Float32Array, x0: number, y0: number, s: num
         take(xa, ya + (yb - ya) * t);
         take(xb, ya + (yb - ya) * t);
       }
-      cells[r].push({ lum: median(lums), rgb });
+      cells[r].push({ lum: lums.length ? median(lums) : Number.NaN, rgb });
     }
   }
   return cells;
@@ -176,19 +176,39 @@ export function findTexturedBoard(img: Img): BoardFound | null {
   }
   found.sort((a, b) => b.score - a.score);
 
-  for (const candidate of found.slice(0, CANDIDATES)) {
+  const distinct: Candidate[] = [];
+  for (const c of found) {
+    if (
+      distinct.some(
+        (d) =>
+          Math.abs(d.s - c.s) <= 2 &&
+          Math.abs(d.x.start - c.x.start) <= 8 &&
+          Math.abs(d.y.start - c.y.start) <= 8,
+      )
+    ) {
+      continue;
+    }
+    distinct.push(c);
+    if (distinct.length >= CANDIDATES) break;
+  }
+
+  for (const candidate of distinct) {
     // refine the square size around the coarse winner
     let best = candidate;
     for (let s = candidate.s - 0.5; s <= candidate.s + 0.5; s += 0.1) {
+      if (s <= 0) continue;
       const lx = bestLattice(vx, s);
       const ly = lx && bestLattice(vy, s);
-      if (lx && ly && lx.score + ly.score > best.score) best = { s, x: lx, y: ly, score: lx.score + ly.score };
+      if (!lx || !ly) continue;
+      if (lx.start < -1 || ly.start < -1 || lx.start + 8 * s > w + 1 || ly.start + 8 * s > h + 1) continue;
+      if (lx.score + ly.score > best.score) best = { s, x: lx, y: ly, score: lx.score + ly.score };
     }
     const x0 = best.x.start;
     const y0 = best.y.start;
     if (x0 < -1 || y0 < -1 || x0 + 8 * best.s > w + 1 || y0 + 8 * best.s > h + 1) continue;
 
     const cells = ringSamples(img, lum, x0, y0, best.s);
+    if (cells.some((row) => row.some((cell) => !Number.isFinite(cell.lum)))) continue;
     const { pass, evenIsLight } = checkerByBrightness(cells);
     if (pass < MIN_PASS) continue;
 

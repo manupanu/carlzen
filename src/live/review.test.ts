@@ -100,6 +100,15 @@ describe('sanitizeReview', () => {
       lostPct: 100,
     });
     expect(sanitizeReview({ grade: 'good', lostPct: Number.NaN })).toEqual({ grade: 'good', lostPct: 0 });
+    expect(sanitizeReview({ grade: 'mistake', lostPct: 12, bestSan: '   ' })).toEqual({
+      grade: 'mistake',
+      lostPct: 12,
+    });
+    expect(sanitizeReview({ grade: 'mistake', lostPct: 12, bestSan: ' Nc3 ' })).toEqual({
+      grade: 'mistake',
+      lostPct: 12,
+      bestSan: 'Nc3',
+    });
   });
 });
 
@@ -136,6 +145,10 @@ describe('summarizeReviews', () => {
     expect(s.moves).toBe(3);
     expect(s.counts).toMatchObject({ best: 1, good: 1, blunder: 1, mistake: 0 });
     expect(s.accuracy).toBe(89);
+  });
+  it('clamps accuracy to 0..100 for out-of-range inputs', () => {
+    expect(summarizeReviews([{ grade: 'blunder', lostPct: 150 }])?.accuracy).toBe(0);
+    expect(summarizeReviews([{ grade: 'best', lostPct: -20 }])?.accuracy).toBe(100);
   });
 });
 

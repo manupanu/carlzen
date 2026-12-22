@@ -57,7 +57,17 @@ function onePly(fen: string): string[] {
 }
 
 function twoPly(fen: string): string[] {
-  return onePly(fen).flatMap(onePly);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const first of onePly(fen)) {
+    for (const second of onePly(first)) {
+      const key = second.split(' ')[0];
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(second);
+    }
+  }
+  return out;
 }
 
 /**

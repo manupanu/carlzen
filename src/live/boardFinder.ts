@@ -142,6 +142,7 @@ export interface Lattice {
 
 /** Best 7 equally spaced interior lines (spacing `s`) in a vote histogram. */
 export function bestLattice(votes: Float32Array, s: number, minVotes: number): Lattice | null {
+  if (!Number.isFinite(s) || s <= 0) return null;
   const len = votes.length;
   // an edge votes on three neighbouring positions; weighting the centre picks its middle
   const line = (p: number) => {
@@ -238,11 +239,15 @@ export function findBoard(img: Img): BoardFound | null {
       // coarse search over the square size, then refine around the winner
       let best: { s: number; x: Lattice; y: Lattice; score: number } | null = null;
       const tryS = (s: number) => {
+        if (s <= 0) return;
         const minVotes = 2.2 * s;
         const lx = bestLattice(vx, s, minVotes);
         const ly = lx && bestLattice(vy, s, minVotes);
-        if (lx && ly && (!best || lx.score + ly.score > best.score))
-          best = { s, x: lx, y: ly, score: lx.score + ly.score };
+        if (!lx || !ly) return;
+        const x0 = lx.start - s;
+        const y0 = ly.start - s;
+        if (x0 < -1 || y0 < -1 || x0 + 8 * s > w + 1 || y0 + 8 * s > h + 1) return;
+        if (!best || lx.score + ly.score > best.score) best = { s, x: lx, y: ly, score: lx.score + ly.score };
       };
       for (let s = sMin; s <= sMax; s += 0.5) tryS(s);
       if (!best) continue;
@@ -251,7 +256,6 @@ export function findBoard(img: Img): BoardFound | null {
       const win = best as { s: number; x: Lattice; y: Lattice };
       const x0 = win.x.start - win.s;
       const y0 = win.y.start - win.s;
-      if (x0 < -1 || y0 < -1 || x0 + 8 * win.s > w + 1 || y0 + 8 * win.s > h + 1) continue;
       const score = checkerScore(labels, w, h, a, b, x0, y0, win.s);
       if (
         score >= MIN_SCORE &&

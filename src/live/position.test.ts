@@ -53,6 +53,16 @@ describe('resolvePosition', () => {
     expect(r?.source).toBe('move');
   });
 
+  it('detects stepping backwards from Black to move after a Black move', () => {
+    const c = new Chess();
+    c.move('e4');
+    c.move('e5');
+    const afterE5 = c.fen();
+    const r = resolvePosition({ grid: gridOf(afterE4), highlighted: [], prevFen: afterE5, override: null });
+    expect(r?.turn).toBe('b');
+    expect(r?.source).toBe('move');
+  });
+
   it('falls back to the last-move highlight', () => {
     // e2 and e4 highlighted; the pawn on e4 is white, so Black is to move
     const r = resolvePosition({

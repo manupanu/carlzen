@@ -80,7 +80,10 @@ export function sanitizeReview(value: unknown): MoveReview | undefined {
   const lostPct =
     typeof v.lostPct === 'number' && Number.isFinite(v.lostPct) ? Math.min(100, Math.max(0, Math.round(v.lostPct))) : 0;
   const review: MoveReview = { grade: v.grade as Grade, lostPct };
-  if (typeof v.bestSan === 'string' && v.bestSan.length > 0 && v.bestSan.length <= 12) review.bestSan = v.bestSan;
+  if (typeof v.bestSan === 'string') {
+    const trimmed = v.bestSan.trim();
+    if (trimmed.length > 0 && trimmed.length <= 12) review.bestSan = trimmed;
+  }
   return review;
 }
 
@@ -122,7 +125,7 @@ export function summarizeReviews(reviews: (MoveReview | undefined)[]): ReviewSum
     lost += review.lostPct;
   }
   if (moves === 0) return null;
-  return { moves, counts, accuracy: Math.round(100 - lost / moves) };
+  return { moves, counts, accuracy: Math.max(0, Math.min(100, Math.round(100 - lost / moves))) };
 }
 
 export interface GameReviewsSummary {

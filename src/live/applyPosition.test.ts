@@ -84,4 +84,18 @@ describe('applyLivePosition', () => {
     expect(placement(next.fen)).toBe(placement(noCastling));
     expect(next.undoStack.map((e) => e.san)).toEqual(['e4', 'e5']);
   });
+
+  it('preserves move reviews when stepping back and forward', () => {
+    const review = { grade: 'inaccuracy' as const, lostPct: 7, bestSan: 'Nf3' };
+    let s = applyLivePosition(session(), after('e4'), 'white');
+    s = applyLivePosition(s, after('e4', 'e5'), 'white');
+    s = {
+      ...s,
+      undoStack: [s.undoStack[0], { ...s.undoStack[1], review }],
+    };
+    const back = applyLivePosition(s, after('e4'), 'white');
+    expect(back.redoStack[0].review).toEqual(review);
+    const forward = applyLivePosition(back, after('e4', 'e5'), 'white');
+    expect(forward.undoStack[1].review).toEqual(review);
+  });
 });

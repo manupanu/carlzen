@@ -75,4 +75,9 @@ describe('findTexturedBoard', () => {
     const empty: Img = { data, width: w, height: h };
     expect(findTexturedBoard(empty)).toBeNull();
   });
+
+  it('returns null for tiny images without throwing', () => {
+    const tiny: Img = { data: new Uint8ClampedArray(6 * 6 * 4).fill(128), width: 6, height: 6 };
+    expect(findTexturedBoard(tiny)).toBeNull();
+  });
 });

@@ -56,6 +56,7 @@ export interface Reading {
 }
 
 const CELLS = 16; // each square is reduced to a 16x16 mask
+export const TEMPLATE_SIZE = CELLS * CELLS;
 const CORNER = 2; // cells ignored in each corner (hover marks)
 // share of a square that must be piece to count as occupied: above blur at the edges, below the smallest piece (a pawn is ~0.25)
 const EMPTY_COVERAGE = 0.1;
@@ -151,13 +152,14 @@ const NEIGHBOURS: Int16Array[] = (() => {
  * colour with compression noise is not split), then refined to the median of the pixels near the winner.
  */
 export function squareBackground(img: Img, row: number, col: number): RGB {
-  const s = img.width / 8;
-  const x0 = Math.floor(col * s);
-  const y0 = Math.floor(row * s);
-  const x1 = Math.floor((col + 1) * s);
-  const y1 = Math.floor((row + 1) * s);
+  const sx = img.width / 8;
+  const sy = img.height / 8;
+  const x0 = Math.floor(col * sx);
+  const y0 = Math.floor(row * sy);
+  const x1 = Math.min(img.width, Math.floor((col + 1) * sx));
+  const y1 = Math.min(img.height, Math.floor((row + 1) * sy));
 
-  const counts = new Uint16Array(8 * 8 * 8);
+  const counts = new Uint32Array(8 * 8 * 8);
   for (let y = y0; y < y1; y++) {
     for (let x = x0; x < x1; x++) {
       const i = (y * img.width + x) * 4;
@@ -187,8 +189,8 @@ export function squareBackground(img: Img, row: number, col: number): RGB {
 
   // Blur from neighbouring squares leaves many pixels that are close to, but not exactly, the plain colour.
   // Refine twice: a wide pass around the winning bin, then a tight pass around its median.
-  const hist = [new Uint16Array(256), new Uint16Array(256), new Uint16Array(256)];
-  const medianOf = (h: Uint16Array, n: number) => {
+  const hist = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)];
+  const medianOf = (h: Uint32Array, n: number) => {
     let seen = 0;
     for (let v = 0; v < 256; v++) {
       seen += h[v];
@@ -233,20 +235,22 @@ export interface SquareFeatures {
 }
 
 export function squareFeatures(img: Img, row: number, col: number): SquareFeatures {
-  const s = img.width / 8;
+  const sx = img.width / 8;
+  const sy = img.height / 8;
   const bg = squareBackground(img, row, col);
   const bgLuma = luma(bg[0], bg[1], bg[2]);
-  const cell = s / CELLS;
+  const cellX = sx / CELLS;
+  const cellY = sy / CELLS;
 
   // average colour of every cell
   const cells = new Float32Array(CELLS * CELLS * 3);
   for (let cy = 0; cy < CELLS; cy++) {
     for (let cx = 0; cx < CELLS; cx++) {
       if (ignored(cx, cy)) continue;
-      const xa = Math.floor(col * s + cx * cell);
-      const ya = Math.floor(row * s + cy * cell);
-      const xb = Math.max(xa + 1, Math.floor(col * s + (cx + 1) * cell));
-      const yb = Math.max(ya + 1, Math.floor(row * s + (cy + 1) * cell));
+      const xa = Math.max(0, Math.min(img.width - 1, Math.floor(col * sx + cx * cellX)));
+      const ya = Math.max(0, Math.min(img.height - 1, Math.floor(row * sy + cy * cellY)));
+      const xb = Math.min(img.width, Math.max(xa + 1, Math.floor(col * sx + (cx + 1) * cellX)));
+      const yb = Math.min(img.height, Math.max(ya + 1, Math.floor(row * sy + (cy + 1) * cellY)));
       let r = 0;
       let g = 0;
       let b = 0;
@@ -260,6 +264,7 @@ export function squareFeatures(img: Img, row: number, col: number): SquareFeatur
           k++;
         }
       }
+      if (k === 0) continue;
       const o = (cy * CELLS + cx) * 3;
       cells[o] = r / k;
       cells[o + 1] = g / k;
