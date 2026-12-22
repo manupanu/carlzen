@@ -12,6 +12,8 @@ jobs:
   check:
     name: Lint, test and build
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout repository
@@ -34,3 +36,6 @@ jobs:
 
       - name: Type-check and build
         run: npm run build
+
+      - name: Type-check server
+        run: npx tsc --project tsconfig.server.json --noEmit

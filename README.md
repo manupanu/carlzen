@@ -1,10 +1,10 @@
 # ♟️ CarlZen
 
-**CarlZen** is a premium, AI-powered chess coaching application designed to help players understand the "why" behind every move. It combines the raw power of **Stockfish 19** with the strategic insights of **GPT-4** to provide a unique learning experience.
+**CarlZen** is a premium, AI-powered chess coaching application designed to help players understand the "why" behind every move. It combines the raw power of **Stockfish 19** with strategic insights from **Groq** (or any OpenAI-compatible provider) to provide a unique learning experience.
 
 ## ✨ Features
 
-- **AI Strategic Coaching**: Streaming feedback from an elite AI coach (GPT-4o) explaining the strategic intent of engine moves, proxied through a secure backend.
+- **AI Strategic Coaching**: Streaming feedback from an AI coach (Groq `llama-3.3-70b-versatile` by default, or any OpenAI-compatible model) explaining the strategic intent of engine moves, proxied through a secure backend.
 - **Deep Analysis**: Powered by Stockfish 19 (WASM) running directly in your browser.
 - **Visual Feedback**:
   - **Evaluation Bar**: Real-time visual representation of the position's balance.
@@ -64,7 +64,7 @@
 5. **Optional: enable cross-device sync**
    Enter the same sync token (at least 16 characters, e.g. a long random phrase) in the sidebar on each device. The backend stores your sessions in a local SQLite database and automatically syncs the newest saved state.
 
-5. **Build for production:**
+6. **Build for production:**
    ```bash
    npm run build
    ```
@@ -118,7 +118,7 @@ For easy deployment, you can use Docker and Docker Compose. This setup bundles t
 
 2. **Run the container:**
    ```bash
-   docker run -d -p 8080:80 -e GROQ_API_KEY=your_api_key_here carlzen
+   docker run -d -p 8080:3000 -e GROQ_API_KEY=your_api_key_here carlzen
    ```
 
 ## 🛠️ Tech Stack
@@ -136,7 +136,7 @@ For easy deployment, you can use Docker and Docker Compose. This setup bundles t
 
 ```bash
 npm run lint     # ESLint
-npm test         # unit tests (Vitest): live-mode core, engine watchdog, sync server
+npm test         # unit tests (Vitest)
 npm run build    # type-check and production bundle
 ```
 

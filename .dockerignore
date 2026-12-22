@@ -14,6 +14,10 @@ docker-compose.yml
 .editorconfig
 .vscode
 .idea
+data
+coverage
+playwright-report
+test-results
 *.log
 npm-debug.log*
 test_*.mjs

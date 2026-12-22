@@ -13,7 +13,8 @@ export class ThinkFilter {
 
     while (this.buffer.length > 0) {
       const tag = this.thinking ? CLOSE : OPEN;
-      const at = this.buffer.indexOf(tag);
+      const lower = this.buffer.toLowerCase();
+      const at = lower.indexOf(tag);
 
       if (at !== -1) {
         if (!this.thinking) out += this.buffer.slice(0, at);
@@ -23,7 +24,7 @@ export class ThinkFilter {
       }
 
       // Keep a trailing partial tag until more data arrives.
-      const keep = partialTagLength(this.buffer, tag);
+      const keep = partialTagLength(lower, tag);
       if (!this.thinking) out += this.buffer.slice(0, this.buffer.length - keep);
       this.buffer = this.buffer.slice(this.buffer.length - keep);
       break;
@@ -36,6 +37,7 @@ export class ThinkFilter {
   flush(): string {
     const rest = this.thinking ? '' : this.buffer;
     this.buffer = '';
+    this.thinking = false;
     return rest;
   }
 }

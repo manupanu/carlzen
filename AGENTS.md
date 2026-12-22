@@ -1,7 +1,7 @@
 # Repository Guidelines
 
 ## Project Structure & Module Organization
-`src/` contains the React + TypeScript frontend. Core UI lives in files such as `App.tsx`, `Sidebar.tsx`, `BoardControls.tsx`, and `SessionTabs.tsx`; chess engine integration is in `src/engine.ts`, and AI request logic is in `src/ai.ts`. `server/` contains the Express backend proxy in `server/index.ts` (prompt building in `server/coachPrompt.ts`); pure session/PV helpers shared by the app live in `src/sessions.ts`. The `<think>`-tag stream filter for coach replies is in `server/thinkFilter.ts`. `src/live/` is Live mode (watching a shared screen): framework-free modules (`boardFinder.ts`, `texturedBoardFinder.ts`, `recognizer.ts`, `tracker.ts`, `watcher.ts`, `position.ts`, `calibrations.ts`, `review.ts`, `applyPosition.ts`), the `LiveController` class that owns the capture/poll loop (`controller.ts`), a thin hook (`useLiveController.ts`) and the sidebar panel (`LivePanel.tsx`). Static runtime assets, including the Stockfish 19 WASM files and icons, live in `public/`. Build output goes to `dist/`. `scripts/` holds the Playwright smoke script for Live mode.
+`src/` contains the React + TypeScript frontend. Core UI lives in files such as `App.tsx`, `Sidebar.tsx`, `BoardControls.tsx`, and `SessionTabs.tsx`; chess engine integration is in `src/engine.ts`, and AI request logic is in `src/ai.ts`. `server/` contains the Express backend proxy in `server/index.ts` (prompt building in `server/coachPrompt.ts`, sync persistence in `server/syncStore.ts`); pure session/PV helpers shared by the app live in `src/sessions.ts`. The `<think>`-tag stream filter for coach replies is in `server/thinkFilter.ts`. `src/live/` is Live mode (watching a shared screen): framework-free modules (`boardFinder.ts`, `texturedBoardFinder.ts`, `recognizer.ts`, `tracker.ts`, `watcher.ts`, `position.ts`, `calibrations.ts`, `review.ts`, `applyPosition.ts`), the `LiveController` class that owns the capture/poll loop (`controller.ts`), a thin hook (`useLiveController.ts`) and the sidebar panel (`LivePanel.tsx`). Static runtime assets, including the Stockfish 19 WASM files and icons, live in `public/`. Build output goes to `dist/`. `scripts/` holds the Playwright smoke script for Live mode.
 
 ## Build, Test, and Development Commands
 Use `npm install` to install dependencies.
@@ -11,7 +11,7 @@ Use `npm install` to install dependencies.
 - `npm run dev:all`: runs frontend and backend together for normal local development.
 - `npm run build`: type-checks and creates the production bundle in `dist/`.
 - `npm run lint`: runs ESLint across the repository.
-- `npm test`: runs the Vitest unit tests (`src/**/*.test.ts` and `server/**/*.test.ts`).
+- `npm test`: runs the Vitest unit tests (`src/**/*.{test,spec}.{ts,tsx}` and `server/**/*.{test,spec}.{ts,tsx}`).
 - `npm run preview`: serves the production build locally.
 
 For Docker-based validation, use `docker-compose up --build`. The Docker image is only built and published for tagged commits (`git tag v0.2.0 && git push origin v0.2.0`); lint, tests and the build of every pull request run in `.github/workflows/ci.yml`.

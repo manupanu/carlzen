@@ -31,4 +31,14 @@ describe('ThinkFilter', () => {
   it('drops an unterminated think block', () => {
     expect(run(['ok<think>never closed'])).toBe('ok');
   });
+
+  it('matches think tags case-insensitively while preserving output casing', () => {
+    expect(run(['Keep <TH', 'INK>secret</tHi', 'Nk> This!'])).toBe('Keep  This!');
+  });
+
+  it('resets thinking state on flush', () => {
+    const f = new ThinkFilter();
+    expect(f.push('a<think>open') + f.flush()).toBe('a');
+    expect(f.push('fresh') + f.flush()).toBe('fresh');
+  });
 });
