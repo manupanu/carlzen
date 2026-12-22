@@ -87,10 +87,15 @@ export function useCoach({
   useEffect(() => {
     localStorage.setItem(AI_COACH_KEY, String(aiCoachEnabled));
     if (!aiCoachEnabled) {
+      clearTimeout(coachTimerRef.current);
       abortControllerRef.current?.abort();
+      coachRequestIdRef.current += 1;
       coachPositionKeyRef.current = '';
-      setCoachAdvice('');
-      setIsCoaching(false);
+      const timer = setTimeout(() => {
+        setCoachAdvice('');
+        setIsCoaching(false);
+      }, 0);
+      return () => clearTimeout(timer);
     }
   }, [aiCoachEnabled]);
 
@@ -109,6 +114,7 @@ export function useCoach({
     setIsCoaching(true);
 
     if (!isOnlineRef.current) {
+      coachPositionKeyRef.current = '';
       setCoachAdvice('AI Coach is unavailable offline. Please rely on local Stockfish evaluation.');
       setIsCoaching(false);
       return;
@@ -169,6 +175,7 @@ export function useCoach({
           ? error.message
           : 'Coach service temporarily unavailable.';
 
+      coachPositionKeyRef.current = '';
       setCoachAdvice(`Unable to generate coach summary: ${message}`);
     } finally {
       if (coachRequestIdRef.current === requestId) {
@@ -207,7 +214,10 @@ export function useCoach({
   );
 
   const abortCoaching = useCallback(() => {
+    clearTimeout(coachTimerRef.current);
     abortControllerRef.current?.abort();
+    coachRequestIdRef.current += 1;
+    coachPositionKeyRef.current = '';
     setIsCoaching(false);
   }, []);
 

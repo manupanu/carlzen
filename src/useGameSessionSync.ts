@@ -4,6 +4,7 @@ import {
   START_FEN,
   createSession,
   isTrivialState,
+  normalizeSession,
   normalizeSessions,
 } from './sessions';
 import { pushSyncState, pullSyncState, type SyncState } from './sync';
@@ -54,6 +55,9 @@ export function useGameSessionSync(isOnline: boolean) {
   const applyingRemoteStateRef = useRef(false);
   const repairingActiveSessionRef = useRef(false);
   const hasTrackedInitialStateRef = useRef(false);
+  const syncInFlightRef = useRef(false);
+  const syncTokenRef = useRef(syncToken.trim());
+  const sessionsRef = useRef(sessions);
   const previousSyncTokenRef = useRef(syncToken.trim());
   const syncSnapshotRef = useRef<SyncState>({
     sessions,
@@ -71,23 +75,33 @@ export function useGameSessionSync(isOnline: boolean) {
 
   // Persist sessions, active ID, and sync timestamp
   useEffect(() => {
-    localStorage.setItem(SESSIONS_KEY, JSON.stringify(sessions));
-    localStorage.setItem(ACTIVE_SESSION_KEY, activeSessionId);
-    localStorage.setItem(SYNC_UPDATED_AT_KEY, String(documentUpdatedAt));
+    try {
+      localStorage.setItem(SESSIONS_KEY, JSON.stringify(sessions));
+      localStorage.setItem(ACTIVE_SESSION_KEY, activeSessionId);
+      localStorage.setItem(SYNC_UPDATED_AT_KEY, String(documentUpdatedAt));
+    } catch (error) {
+      console.error('Failed to persist sessions to localStorage:', error);
+    }
   }, [sessions, activeSessionId, documentUpdatedAt]);
 
   // Persist sync token
   useEffect(() => {
     const trimmed = syncToken.trim();
-    if (trimmed) {
-      localStorage.setItem(SYNC_TOKEN_KEY, trimmed);
-    } else {
-      localStorage.removeItem(SYNC_TOKEN_KEY);
+    syncTokenRef.current = trimmed;
+    try {
+      if (trimmed) {
+        localStorage.setItem(SYNC_TOKEN_KEY, trimmed);
+      } else {
+        localStorage.removeItem(SYNC_TOKEN_KEY);
+      }
+    } catch (error) {
+      console.error('Failed to persist sync token to localStorage:', error);
     }
   }, [syncToken]);
 
   // Keep snapshot ref up to date
   useEffect(() => {
+    sessionsRef.current = sessions;
     syncSnapshotRef.current = {
       sessions,
       activeSessionId,
@@ -180,19 +194,32 @@ export function useGameSessionSync(isOnline: boolean) {
       return;
     }
 
+    if (syncInFlightRef.current) {
+      return;
+    }
+
+    syncInFlightRef.current = true;
     setIsSyncing(true);
     setSyncStatus('Syncing...');
 
     try {
       const localState = syncSnapshotRef.current;
       const remoteState = await pullSyncState(token);
+      if (syncTokenRef.current !== token) {
+        return;
+      }
+
       let resolvedState = remoteState;
 
       if (!remoteState || localState.updatedAt > remoteState.updatedAt) {
         resolvedState = await pushSyncState(token, localState);
+        if (syncTokenRef.current !== token) {
+          return;
+        }
       }
 
-      if (resolvedState && resolvedState.updatedAt > localState.updatedAt) {
+      // Only apply remote state if no newer local edit occurred while requests were in flight.
+      if (resolvedState && resolvedState.updatedAt > syncSnapshotRef.current.updatedAt) {
         applyRemoteState(resolvedState);
       }
 
@@ -203,8 +230,11 @@ export function useGameSessionSync(isOnline: boolean) {
         })}.`
       );
     } catch {
-      setSyncStatus('Sync failed. Check your connection or token.');
+      if (syncTokenRef.current === token) {
+        setSyncStatus('Sync failed. Check your connection or token.');
+      }
     } finally {
+      syncInFlightRef.current = false;
       setIsSyncing(false);
     }
   }, [applyRemoteState, isOnline, syncToken]);
@@ -212,7 +242,13 @@ export function useGameSessionSync(isOnline: boolean) {
   // Periodic automatic sync
   useEffect(() => {
     const token = syncToken.trim();
-    if (!token || token.length < MIN_TOKEN_LENGTH) {
+    if (token.length < MIN_TOKEN_LENGTH) {
+      if (!token) {
+        const timer = window.setTimeout(() => {
+          setSyncStatus('Sync disabled. Add a token to enable sync.');
+        }, 0);
+        return () => window.clearTimeout(timer);
+      }
       return;
     }
 
@@ -224,16 +260,38 @@ export function useGameSessionSync(isOnline: boolean) {
     return () => window.clearInterval(interval);
   }, [syncNow, syncToken]);
 
+  // Debounced sync after local edits
+  useEffect(() => {
+    const token = syncToken.trim();
+    if (!isOnline || token.length < MIN_TOKEN_LENGTH || documentUpdatedAt === 0) {
+      return;
+    }
+
+    const timeoutId = window.setTimeout(() => {
+      void syncNow();
+    }, 800);
+
+    return () => window.clearTimeout(timeoutId);
+  }, [syncToken, documentUpdatedAt, isOnline, syncNow]);
+
   const handleAddTab = useCallback(() => {
-    const newSession = createSession(`Game ${sessions.length + 1}`);
+    const newSession = createSession(`Game ${sessionsRef.current.length + 1}`);
     setSessions((prev) => [...prev, newSession]);
     setActiveSessionId(newSession.id);
-  }, [sessions.length]);
+  }, []);
 
   const handleCloseTab = useCallback(
     (id: string, e: React.MouseEvent) => {
       e.stopPropagation();
-      if (sessions.length === 1) return;
+      if (sessions.length <= 1) return;
+      const closing = sessions.find((s) => s.id === id);
+      if (
+        closing &&
+        (closing.undoStack.length > 0 || closing.redoStack.length > 0) &&
+        !window.confirm(`Close "${closing.name}"? Its moves will be lost.`)
+      ) {
+        return;
+      }
       const index = sessions.findIndex((s) => s.id === id);
       const remaining = sessions.filter((s) => s.id !== id);
       setSessions(remaining);
@@ -273,7 +331,7 @@ export function useGameSessionSync(isOnline: boolean) {
     anchor.download = `carlzen-backup-${stamp}.json`;
     anchor.click();
 
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     setSyncStatus('Backup exported.');
   }, [activeSessionId, sessions]);
 
@@ -284,9 +342,16 @@ export function useGameSessionSync(isOnline: boolean) {
       const importedState =
         Array.isArray(parsed)
           ? { sessions: parsed, activeSessionId: parsed[0]?.id ?? '' }
-          : parsed.state;
+          : parsed?.state;
 
-      const normalizedSessions = normalizeSessions(importedState?.sessions);
+      if (
+        !Array.isArray(importedState?.sessions) ||
+        !importedState.sessions.some((s, idx) => normalizeSession(s, idx) !== null)
+      ) {
+        throw new Error('No valid sessions found in backup file');
+      }
+
+      const normalizedSessions = normalizeSessions(importedState.sessions);
       const nextActiveSessionId = normalizedSessions.some(
         (session) => session.id === importedState?.activeSessionId
       )

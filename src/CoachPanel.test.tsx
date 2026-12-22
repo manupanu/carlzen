@@ -64,4 +64,18 @@ describe('CoachPanel', () => {
     expect(screen.getByText(/Checkmate/i)).toBeDefined();
     expect(screen.getByText(/Game over — reset or load a new position/i)).toBeDefined();
   });
+
+  it('hides empty AI advice box and disables invalid variation rows', () => {
+    const { container } = render(
+      <CoachPanel
+        {...defaultProps}
+        coachAdvice=""
+        isCoaching={false}
+        engineLines={[{ rank: 1, evalStr: '+0.2', sanMoves: ['(none)'], uciMove: '' }]}
+      />
+    );
+    expect(container.querySelector('.ai-advice-container')).toBeNull();
+    const btn = container.querySelector('.engine-variation-row') as HTMLButtonElement;
+    expect(btn.disabled).toBe(true);
+  });
 });

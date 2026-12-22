@@ -127,7 +127,7 @@ export function SettingsSheet({
                   id="settings-import-file"
                   name="importFile"
                   aria-label="Import games from JSON backup"
-                  accept="application/json"
+                  accept="application/json,.json"
                   onChange={(event) => {
                     const file = event.target.files?.[0];
                     if (file) {

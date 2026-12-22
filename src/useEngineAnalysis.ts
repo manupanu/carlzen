@@ -1,12 +1,13 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { Engine } from './engine';
-import { cpToPercent, isSamePvLine, uciToSan, type MultiPvLine } from './sessions';
+import { cpToPercent, isSamePvLine, uciLineToSan, uciToSan, type MultiPvLine } from './sessions';
 import type { WhiteScore } from './live/review';
 import type { EngineLineDisplay } from './CoachPanel';
 
 const ENGINE_DEPTH_KEY = 'carlzen_engine_depth';
 const ENGINE_ELO_KEY = 'carlzen_engine_elo';
 const PREVIEW_ENGINE_DEPTH = 4;
+const EMPTY_PVS: MultiPvLine[] = [];
 
 interface UseEngineAnalysisProps {
   fen: string;
@@ -48,6 +49,7 @@ export function useEngineAnalysis({
 
   const [eloRange, setEloRange] = useState({ min: 1320, max: 3190 });
   const [multiPvs, setMultiPvs] = useState<MultiPvLine[]>([]);
+  const [resultFen, setResultFen] = useState('');
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analysisStatus, setAnalysisStatus] = useState('');
   const [analysisDepth, setAnalysisDepth] = useState(0);
@@ -59,7 +61,6 @@ export function useEngineAnalysis({
   const analysisPreviewDepthRef = useRef(Math.min(engineDepth, PREVIEW_ENGINE_DEPTH));
   const analysisFenRef = useRef(fen);
   const analysisNeedsFullSearchRef = useRef(false);
-  const engineDepthRef = useRef(engineDepth);
   const latestTopRef = useRef<{ fen: string; score: WhiteScore; bestUci?: string } | null>(null);
 
   const onRecordAnalysisRef = useRef(onRecordAnalysis);
@@ -73,7 +74,6 @@ export function useEngineAnalysis({
   });
 
   useEffect(() => {
-    engineDepthRef.current = engineDepth;
     localStorage.setItem(ENGINE_DEPTH_KEY, String(engineDepth));
   }, [engineDepth]);
 
@@ -87,6 +87,9 @@ export function useEngineAnalysis({
     analysisFenRef.current = targetFen;
     analysisPreviewDepthRef.current = depth > PREVIEW_ENGINE_DEPTH ? PREVIEW_ENGINE_DEPTH : depth;
     analysisNeedsFullSearchRef.current = depth > PREVIEW_ENGINE_DEPTH;
+    latestTopRef.current = null;
+    setResultFen(targetFen);
+    setEngineScore(null);
     setAnalysisStatus(statusLabel);
     setAnalysisDepth(0);
     setAnalysisStage('preview');
@@ -99,7 +102,7 @@ export function useEngineAnalysis({
       if (msg.type === 'ready') {
         setIsEngineReady(true);
         if (engineRef.current) {
-          setEloRange(engineRef.current.eloRange);
+          setEloRange({ ...engineRef.current.eloRange });
         }
       } else if (msg.type === 'bestmove') {
         if (msg.searchId !== activeSearchIdRef.current) {
@@ -107,11 +110,13 @@ export function useEngineAnalysis({
         }
 
         const uciMove = msg.data;
+        const targetFen = analysisFenRef.current;
+        setResultFen(targetFen);
         setBestMoveUCI(uciMove);
         let resolvedMoveText = uciMove;
 
         try {
-          const san = uciToSan(analysisFenRef.current, uciMove);
+          const san = uciToSan(targetFen, uciMove);
           setBestMoveSAN(san);
           resolvedMoveText = san;
         } catch {
@@ -128,14 +133,14 @@ export function useEngineAnalysis({
           const nextSearchId = activeSearchIdRef.current + 1;
           activeSearchIdRef.current = nextSearchId;
           engineRef.current?.evaluatePosition(
-            analysisFenRef.current,
+            targetFen,
             analysisTargetDepthRef.current,
             nextSearchId
           );
         } else {
-          onRequestCoachingRef.current(analysisFenRef.current, resolvedMoveText, uciMove);
+          onRequestCoachingRef.current(targetFen, resolvedMoveText, uciMove);
           const top = latestTopRef.current;
-          if (top) {
+          if (top && top.fen === targetFen) {
             onRecordAnalysisRef.current(top.fen, top.score, top.bestUci);
           }
           setIsAnalyzing(false);
@@ -149,6 +154,9 @@ export function useEngineAnalysis({
         }
 
         const { cp, mate, multipv, pv, depth } = msg.result;
+        const targetFen = analysisFenRef.current;
+
+        setResultFen(targetFen);
 
         if (typeof depth === 'number' && Number.isFinite(depth)) {
           setAnalysisDepth(depth);
@@ -177,7 +185,7 @@ export function useEngineAnalysis({
           if (firstMove && firstMove.length >= 4) {
             setBestMoveUCI(firstMove);
             try {
-              setBestMoveSAN(uciToSan(analysisFenRef.current, firstMove));
+              setBestMoveSAN(uciToSan(targetFen, firstMove));
             } catch {
               setBestMoveSAN(firstMove);
             }
@@ -197,7 +205,7 @@ export function useEngineAnalysis({
 
           if (mate !== undefined || cp !== undefined) {
             latestTopRef.current = {
-              fen: analysisFenRef.current,
+              fen: targetFen,
               score: mate !== undefined ? { mate } : { cp },
               bestUci: firstMove && firstMove.length >= 4 ? firstMove : undefined,
             };
@@ -209,20 +217,24 @@ export function useEngineAnalysis({
     return () => engineRef.current?.quit();
   }, []);
 
-  // Position change trigger
+  // Position, depth, or engine-readiness change trigger
   useEffect(() => {
     if (!engineRef.current) {
       return;
     }
 
+    activeSearchIdRef.current += 1;
     engineRef.current.stop();
     onStopCoachingRef.current();
 
     if (isGameOver) {
       const timer = window.setTimeout(() => {
+        setResultFen(fen);
         setMultiPvs([]);
         setBestMoveUCI('');
         setBestMoveSAN('');
+        setEngineScore(null);
+        latestTopRef.current = null;
         if (isCheckmate) {
           const winner = turn === 'w' ? 'Black' : 'White';
           setEvaluation(`Checkmate · ${winner} wins`);
@@ -237,8 +249,13 @@ export function useEngineAnalysis({
         setIsAnalyzing(false);
         setAnalysisStage('idle');
         setAnalysisStatus('');
+        setAnalysisDepth(0);
       }, 0);
       return () => window.clearTimeout(timer);
+    }
+
+    if (!isEngineReady) {
+      return;
     }
 
     const timerId = window.setTimeout(() => {
@@ -248,26 +265,45 @@ export function useEngineAnalysis({
 
       prepareAnalysisSearch(
         fen,
-        engineDepthRef.current,
-        engineDepthRef.current > PREVIEW_ENGINE_DEPTH
-          ? `Previewing at depth ${PREVIEW_ENGINE_DEPTH} of ${engineDepthRef.current}…`
-          : `Analyzing position at depth ${engineDepthRef.current}…`
+        engineDepth,
+        engineDepth > PREVIEW_ENGINE_DEPTH
+          ? `Previewing at depth ${PREVIEW_ENGINE_DEPTH} of ${engineDepth}…`
+          : `Analyzing position at depth ${engineDepth}…`
       );
 
       const searchId = activeSearchIdRef.current + 1;
       activeSearchIdRef.current = searchId;
       engineRef.current?.evaluatePosition(
         fen,
-        Math.min(engineDepthRef.current, PREVIEW_ENGINE_DEPTH),
+        Math.min(engineDepth, PREVIEW_ENGINE_DEPTH),
         searchId
       );
     }, 150);
 
-    return () => window.clearTimeout(timerId);
-  }, [fen, isGameOver, isCheckmate, isStalemate, turn, prepareAnalysisSearch]);
+    return () => {
+      window.clearTimeout(timerId);
+      activeSearchIdRef.current += 1;
+      engineRef.current?.stop();
+    };
+  }, [fen, engineDepth, isEngineReady, isGameOver, isCheckmate, isStalemate, turn, prepareAnalysisSearch]);
+
+  const isFreshResult = resultFen === fen;
+  const visibleMultiPvs = isFreshResult && !isGameOver ? multiPvs : EMPTY_PVS;
+  const visibleBestMoveUCI = isFreshResult && !isGameOver ? bestMoveUCI : '';
+  const visibleBestMoveSAN = isFreshResult && !isGameOver ? bestMoveSAN : '';
+  const visibleEvaluation = isFreshResult || isGameOver ? evaluation : '';
+  const visibleEngineScore = isFreshResult && !isGameOver ? engineScore : null;
+  const visibleIsAnalyzing = isGameOver ? false : isFreshResult ? isAnalyzing : isEngineReady;
+  const visibleAnalysisDepth = isFreshResult && !isGameOver ? analysisDepth : 0;
+  const visibleAnalysisStatus = isFreshResult && !isGameOver ? analysisStatus : '';
+  const visibleAnalysisStage = isFreshResult && !isGameOver ? analysisStage : 'idle';
 
   const engineLines: EngineLineDisplay[] = useMemo(() => {
-    return multiPvs.map((line) => {
+    if (visibleMultiPvs.length === 0) {
+      return [];
+    }
+
+    return visibleMultiPvs.map((line) => {
       const evalStr =
         line.mate !== undefined
           ? `M${line.mate > 0 ? `+${line.mate}` : line.mate}`
@@ -275,47 +311,41 @@ export function useEngineAnalysis({
           ? `${line.cp > 0 ? `+${(line.cp / 100).toFixed(1)}` : (line.cp / 100).toFixed(1)}`
           : '—';
 
-      const sanMoves: string[] = [];
       const firstUci = line.pv[0] || '';
-      try {
-        sanMoves.push(...line.pv.slice(0, 4).map((m, idx) => {
-          if (idx === 0) return uciToSan(fen, m);
-          return m;
-        }));
-      } catch {
-        sanMoves.push(...line.pv.slice(0, 4));
-      }
+      const sanMoves = uciLineToSan(fen, line.pv.slice(0, 5));
 
       return {
         rank: line.multipv,
         evalStr,
-        sanMoves,
+        sanMoves: sanMoves.length > 0 ? sanMoves : line.pv.slice(0, 4),
         uciMove: firstUci,
       };
     });
-  }, [multiPvs, fen]);
+  }, [visibleMultiPvs, fen]);
 
   const stopEngine = useCallback(() => {
+    activeSearchIdRef.current += 1;
     engineRef.current?.stop();
   }, []);
 
   return {
     isEngineReady,
-    bestMoveUCI,
-    bestMoveSAN,
-    evaluation,
+    bestMoveUCI: visibleBestMoveUCI,
+    bestMoveSAN: visibleBestMoveSAN,
+    evaluation: visibleEvaluation,
     evalPercent,
-    engineScore,
+    engineScore: visibleEngineScore,
     engineDepth,
     setEngineDepth,
     engineElo,
     setEngineElo,
     eloRange,
-    multiPvs,
-    isAnalyzing,
-    analysisStatus,
-    analysisDepth,
-    analysisStage,
+    multiPvs: visibleMultiPvs,
+    isAnalyzing: visibleIsAnalyzing,
+    analysisStatus: visibleAnalysisStatus,
+    analysisDepth: visibleAnalysisDepth,
+    analysisStage: visibleAnalysisStage,
+    analysisFen: resultFen,
     engineLines,
     stopEngine,
   };

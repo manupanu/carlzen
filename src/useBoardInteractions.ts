@@ -4,6 +4,8 @@ import type { Session, HistEntry } from './SessionTabs';
 import type { MultiPvLine } from './sessions';
 import type { PlayMode } from './BoardControls';
 
+const UCI_MOVE_RE = /^[a-h][1-8][a-h][1-8][qrbn]?$/i;
+
 interface UseBoardInteractionsProps {
   game: Chess;
   lastMove: { from: string; to: string } | null;
@@ -43,13 +45,18 @@ export function useBoardInteractions({
           return false;
         }
 
-        updateActiveSession((session) => ({
-          ...session,
-          fen: gameCopy.fen(),
-          undoStack: [...session.undoStack, { fen: currentFen, san: move.san }],
-          redoStack: [],
-          lastMove: { from: move.from, to: move.to },
-        }));
+        updateActiveSession((session) => {
+          if (session.fen !== currentFen) {
+            return session;
+          }
+          return {
+            ...session,
+            fen: gameCopy.fen(),
+            undoStack: [...session.undoStack, { fen: currentFen, san: move.san }],
+            redoStack: [],
+            lastMove: { from: move.from, to: move.to },
+          };
+        });
         setSelectedSquare(null);
         setPendingPromotion(null);
         return true;
@@ -69,7 +76,9 @@ export function useBoardInteractions({
       }
       const from = uciMove.slice(0, 2);
       const to = uciMove.slice(2, 4);
-      const promo = (uciMove[4] || 'q') as 'q' | 'r' | 'b' | 'n';
+      const rawPromo = uciMove[4]?.toLowerCase();
+      const promo: 'q' | 'r' | 'b' | 'n' =
+        rawPromo === 'r' || rawPromo === 'b' || rawPromo === 'n' ? rawPromo : 'q';
       executeMove(from, to, promo);
     },
     [executeMove]
@@ -77,7 +86,7 @@ export function useBoardInteractions({
 
   const onDrop = useCallback(
     ({ sourceSquare, targetSquare }: { sourceSquare: string; targetSquare: string | null }) => {
-      if (!targetSquare || isComputerTurn) {
+      if (!targetSquare || isComputerTurn || pendingPromotion) {
         return false;
       }
 
@@ -104,7 +113,7 @@ export function useBoardInteractions({
         return false;
       }
     },
-    [executeMove, isComputerTurn, playMode]
+    [executeMove, isComputerTurn, pendingPromotion, playMode]
   );
 
   const onSquareClick = useCallback(
@@ -218,7 +227,7 @@ export function useBoardInteractions({
 
     const list: Array<{ startSquare: string; endSquare: string; color: string }> = [];
 
-    if (multiPvs.length === 0 && bestMoveUCI && bestMoveUCI.length >= 4) {
+    if (multiPvs.length === 0 && bestMoveUCI && UCI_MOVE_RE.test(bestMoveUCI)) {
       list.push({
         startSquare: bestMoveUCI.slice(0, 2),
         endSquare: bestMoveUCI.slice(2, 4),
@@ -233,6 +242,9 @@ export function useBoardInteractions({
       }
 
       const firstMove = line.pv[0];
+      if (!firstMove || !UCI_MOVE_RE.test(firstMove)) {
+        continue;
+      }
       if (line.multipv === 1) {
         list.push({
           startSquare: firstMove.slice(0, 2),
@@ -242,11 +254,13 @@ export function useBoardInteractions({
 
         if (line.pv.length > 1) {
           const secondMove = line.pv[1];
-          list.push({
-            startSquare: secondMove.slice(0, 2),
-            endSquare: secondMove.slice(2, 4),
-            color: '#ff3333',
-          });
+          if (secondMove && UCI_MOVE_RE.test(secondMove)) {
+            list.push({
+              startSquare: secondMove.slice(0, 2),
+              endSquare: secondMove.slice(2, 4),
+              color: '#ff3333',
+            });
+          }
         }
       } else {
         list.push({

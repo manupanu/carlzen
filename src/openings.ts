@@ -232,24 +232,30 @@ export const OPENINGS_BY_FEN_KEY: Record<string, Opening> = {
  * Matches against move sequences from longest to shortest prefix, falling back to FEN matching.
  */
 export function identifyOpening(sanMoves: string[], fen?: string): Opening | null {
+  let moveMatch: Opening | null = null;
+  let matchedLen = 0;
+
   if (sanMoves.length > 0) {
     // Try matching prefixes from full length down to 1 move
     for (let i = sanMoves.length; i >= 1; i--) {
       const key = sanMoves.slice(0, i).join(' ');
       const match = OPENINGS_BY_MOVES[key];
       if (match) {
-        return match;
+        moveMatch = match;
+        matchedLen = i;
+        break;
       }
     }
   }
 
-  if (fen) {
+  // Prefer exact FEN match when no move sequence matched or only a shallow opening move matched (transposition)
+  if (fen && (!moveMatch || matchedLen <= 2)) {
     const boardKey = fen.split(' ')[0];
-    const match = OPENINGS_BY_FEN_KEY[boardKey];
-    if (match) {
-      return match;
+    const fenMatch = OPENINGS_BY_FEN_KEY[boardKey];
+    if (fenMatch) {
+      return fenMatch;
     }
   }
 
-  return null;
+  return moveMatch;
 }

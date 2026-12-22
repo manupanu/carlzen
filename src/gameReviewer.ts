@@ -42,10 +42,14 @@ export function gradeGamePositions(
     const lost = winShareLost(prevFen, beforeEval.score, afterEval.score);
     const playedBest = Boolean(played && beforeEval.bestUci && played.uci === beforeEval.bestUci);
     const g = grade(lost, playedBest);
-    const bestSan =
-      beforeEval.bestUci && (!played || played.uci !== beforeEval.bestUci)
-        ? uciToSan(prevFen, beforeEval.bestUci)
-        : undefined;
+    let bestSan: string | undefined;
+    if (beforeEval.bestUci && (!played || played.uci !== beforeEval.bestUci)) {
+      try {
+        bestSan = uciToSan(prevFen, beforeEval.bestUci);
+      } catch {
+        bestSan = undefined;
+      }
+    }
 
     reviews.push({
       grade: g,
@@ -91,6 +95,10 @@ export async function analyzeFullGame(
     return { reviews: [], positionEvals: [{ score: { cp: 0 } }] };
   }
 
+  if (signal?.aborted) {
+    throw new DOMException('Analysis aborted', 'AbortError');
+  }
+
   const wasmSupported =
     typeof WebAssembly === 'object' &&
     WebAssembly.validate(Uint8Array.of(0x0, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00));
@@ -99,6 +107,8 @@ export async function analyzeFullGame(
 
   const terminate = () => {
     try {
+      worker.onmessage = null;
+      worker.onerror = null;
       worker.postMessage('quit');
       worker.terminate();
     } catch {
@@ -106,23 +116,47 @@ export async function analyzeFullGame(
     }
   };
 
+  let rejectActive: ((reason?: unknown) => void) | null = null;
+
+  const onAbort = () => {
+    terminate();
+    const reject = rejectActive;
+    rejectActive = null;
+    reject?.(new DOMException('Analysis aborted', 'AbortError'));
+  };
+
+  const onWorkerError = () => {
+    terminate();
+    const reject = rejectActive;
+    rejectActive = null;
+    reject?.(new Error('Stockfish worker failed during game review'));
+  };
+
+  worker.addEventListener('error', onWorkerError, { once: true });
   if (signal) {
-    signal.addEventListener('abort', terminate, { once: true });
+    signal.addEventListener('abort', onAbort, { once: true });
   }
 
   try {
     // 1. Wait for uciok
     await new Promise<void>((resolve, reject) => {
+      rejectActive = reject;
+      const timer = setTimeout(() => {
+        worker.removeEventListener('message', handler);
+        if (rejectActive === reject) rejectActive = null;
+        reject(new Error('Engine timeout initializing UCI'));
+      }, 10000);
       const handler = (event: MessageEvent) => {
         const line = String(event.data);
         if (line === 'uciok') {
+          clearTimeout(timer);
           worker.removeEventListener('message', handler);
+          if (rejectActive === reject) rejectActive = null;
           resolve();
         }
       };
       worker.addEventListener('message', handler);
       worker.postMessage('uci');
-      setTimeout(() => reject(new Error('Engine timeout initializing UCI')), 10000);
     });
 
     worker.postMessage('setoption name MultiPV value 1');
@@ -136,9 +170,20 @@ export async function analyzeFullGame(
       }
 
       const fen = positions[i];
-      const isBlackToMove = fen.includes(' b ');
+      const posChess = new Chess(fen);
+      if (posChess.isGameOver()) {
+        const score: WhiteScore = posChess.isCheckmate()
+          ? { mate: posChess.turn() === 'w' ? -1 : 1 }
+          : { cp: 0 };
+        positionEvals.push({ score });
+        onProgress?.({ current: i + 1, total: positions.length });
+        continue;
+      }
 
-      const evalResult = await new Promise<PositionEval>((resolve) => {
+      const isBlackToMove = posChess.turn() === 'b';
+
+      const evalResult = await new Promise<PositionEval>((resolve, reject) => {
+        rejectActive = reject;
         let currentScore: WhiteScore = { cp: 0 };
         let currentBestUci: string | undefined = undefined;
 
@@ -159,9 +204,10 @@ export async function analyzeFullGame(
             }
           } else if (line.startsWith('bestmove')) {
             worker.removeEventListener('message', lineHandler);
+            if (rejectActive === reject) rejectActive = null;
             const match = line.match(/^bestmove\s+(\S+)/);
             if (match && match[1] !== '(none)') {
-              currentBestUci = currentBestUci || match[1];
+              currentBestUci = match[1];
             }
             resolve({ score: currentScore, bestUci: currentBestUci });
           }
@@ -179,6 +225,11 @@ export async function analyzeFullGame(
     const reviews = gradeGamePositions(positions, moves, positionEvals);
     return { reviews, positionEvals };
   } finally {
+    rejectActive = null;
+    worker.removeEventListener('error', onWorkerError);
+    if (signal) {
+      signal.removeEventListener('abort', onAbort);
+    }
     terminate();
   }
 }

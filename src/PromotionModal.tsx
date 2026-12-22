@@ -12,16 +12,16 @@ interface PromotionModalProps {
 export function PromotionModal({ color, onSelect, onCancel }: PromotionModalProps) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) {
+        return;
+      }
+      const key = e.key.toLowerCase();
       if (e.key === 'Escape') {
+        e.preventDefault();
         onCancel();
-      } else if (e.key.toLowerCase() === 'q') {
-        onSelect('q');
-      } else if (e.key.toLowerCase() === 'n') {
-        onSelect('n');
-      } else if (e.key.toLowerCase() === 'r') {
-        onSelect('r');
-      } else if (e.key.toLowerCase() === 'b') {
-        onSelect('b');
+      } else if (key === 'q' || key === 'n' || key === 'r' || key === 'b') {
+        e.preventDefault();
+        onSelect(key);
       }
     };
     window.addEventListener('keydown', onKey);

@@ -47,12 +47,15 @@ export const getCoachFeedback = async (
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      
+
       const chunk = decoder.decode(value, { stream: true });
-      onChunk(chunk);
+      if (chunk) onChunk(chunk);
     }
+
+    const tail = decoder.decode();
+    if (tail) onChunk(tail);
   } catch (error: unknown) {
-    if (error instanceof Error && error.name === 'AbortError') return;
+    if ((error instanceof Error || error instanceof DOMException) && error.name === 'AbortError') return;
     console.error('Error fetching AI coaching:', error);
     onChunk(
       error instanceof Error && error.message

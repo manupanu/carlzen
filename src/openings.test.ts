@@ -43,6 +43,14 @@ describe('identifyOpening', () => {
     expect(opening).toEqual({ eco: 'B10', name: 'Caro-Kann Defense' });
   });
 
+  it('prefers FEN matching over a shallow move prefix on transposition', () => {
+    const fen = 'rnbqkbnr/ppp2ppp/4p3/3p4/2PP4/8/PP2PPPP/RNBQKBNR w KQkq - 0 3';
+    expect(identifyOpening(['c4', 'd5', 'd4', 'e6'], fen)).toEqual({
+      eco: 'D30',
+      name: "Queen's Gambit Declined",
+    });
+  });
+
   it('returns null for starting position without moves or unrecognized position', () => {
     expect(identifyOpening([])).toBeNull();
     expect(identifyOpening(['a4', 'h5', 'h4', 'a5'])).toBeNull();

@@ -101,6 +101,7 @@ export function CoachPanel({
                     key={line.rank}
                     type="button"
                     className="engine-variation-row"
+                    disabled={!line.uciMove || line.uciMove.length < 4}
                     onClick={() => onPlayMoveUCI?.(line.uciMove)}
                     title={`Play ${line.sanMoves[0] || line.uciMove}`}
                   >
@@ -113,7 +114,7 @@ export function CoachPanel({
             </div>
           )}
 
-          {isAiSummaryEnabled && (
+          {isAiSummaryEnabled && (isCoaching || coachAdvice) && (
             <div className="ai-advice-container" aria-live="polite" aria-busy={isCoaching}>
               {isCoaching && !coachAdvice ? (
                 <p className="ai-advice-text pulse-text" style={{ opacity: 0.8, fontStyle: 'italic' }}>

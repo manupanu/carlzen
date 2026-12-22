@@ -115,4 +115,41 @@ describe('Engine', () => {
     }
     expect(FakeWorker.all).toHaveLength(1);
   });
+
+  it('clamps UCI_Elo to the reported eloRange', () => {
+    const engine = make();
+    engine.setStrength(500);
+    expect(FakeWorker.all[0].sent).toContain('setoption name UCI_Elo value 1320');
+    engine.setStrength(4000);
+    expect(FakeWorker.all[0].sent).toContain('setoption name UCI_Elo value 3190');
+  });
+
+  it('detaches handlers and refuses restarts or searches after quit', () => {
+    const engine = make();
+    const worker = FakeWorker.all[0];
+    const onError = worker.onerror;
+    engine.quit();
+    expect(worker.terminated).toBe(true);
+    expect(worker.onmessage).toBeNull();
+    expect(worker.onerror).toBeNull();
+    onError?.();
+    engine.evaluatePosition(FEN, 10);
+    expect(FakeWorker.all).toHaveLength(1);
+  });
+
+  it('terminates the worker and stops restarting after MAX_RESTARTS', () => {
+    make();
+    for (let i = 0; i < 10; i++) {
+      FakeWorker.all.at(-1)?.onerror?.();
+    }
+    expect(FakeWorker.all).toHaveLength(9);
+    expect(FakeWorker.all.every((w) => w.terminated)).toBe(true);
+  });
+
+  it('parses PV lines with multiple spaces cleanly', () => {
+    make();
+    FakeWorker.all[0].say('info depth 8 multipv 1 score cp 15 pv  e2e4   e7e5  g1f3');
+    const ev = messages.find((m) => m.type === 'eval');
+    expect(ev && ev.type === 'eval' ? ev.result.pv : []).toEqual(['e2e4', 'e7e5', 'g1f3']);
+  });
 });

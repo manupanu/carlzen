@@ -52,6 +52,7 @@ export class Engine {
   private elo: number | null = null;
   private watchdog: ReturnType<typeof setTimeout> | undefined;
   private restarts = 0;
+  private disposed = false;
   private workerUrl: string;
   /** Range the engine accepts for `UCI_Elo`, read from its option list. */
   public eloRange: EloRange = { min: 1320, max: 3190 };
@@ -66,6 +67,7 @@ export class Engine {
   }
 
   private spawn() {
+    if (this.disposed) return;
     this.isReady = false;
     this.stockfish = new Worker(this.workerUrl);
     this.stockfish.onmessage = (event) => this.handleLine(event.data);
@@ -74,7 +76,7 @@ export class Engine {
   }
 
   private handleLine(line: unknown) {
-    if (typeof line !== 'string') return;
+    if (this.disposed || typeof line !== 'string') return;
     // any output means the engine is alive: push the hang deadline back
     if (this.isSearching) this.arm(SILENCE_MS);
 
@@ -123,14 +125,14 @@ export class Engine {
       if (scoreMatch) {
         const type = scoreMatch[1];
         const val = parseInt(scoreMatch[2], 10);
-        const isBlackToMove = this.currentFen.includes(' b ');
+        const isBlackToMove = this.currentFen.split(' ')[1] === 'b';
         const absoluteScore = isBlackToMove ? -val : val;
 
         const multipvMatch = line.match(/multipv (\d+)/);
         const multipv = multipvMatch ? parseInt(multipvMatch[1], 10) : 1;
 
         const pvMatch = line.match(/\bpv\s+(.*)$/);
-        const pv = pvMatch ? pvMatch[1].trim().split(' ') : [];
+        const pv = pvMatch ? pvMatch[1].trim().split(/\s+/).filter(Boolean) : [];
 
         const result: EvalResult = { multipv, pv };
         if (depthMatch) result.depth = parseInt(depthMatch[1], 10);
@@ -150,13 +152,18 @@ export class Engine {
   /** Replace a hung or crashed worker; the last unfinished request is re-issued once the new one is ready. */
   private restart() {
     clearTimeout(this.watchdog);
-    if (this.restarts >= MAX_RESTARTS) return;
-    this.restarts++;
+    if (this.disposed) return;
     this.stockfish.onmessage = null;
     this.stockfish.onerror = null;
     this.stockfish.terminate();
     this.isSearching = false;
     this.pendingGo = null;
+    if (this.restarts >= MAX_RESTARTS) {
+      this.isReady = false;
+      this.lastRequestDone = true;
+      return;
+    }
+    this.restarts++;
     this.spawn();
   }
 
@@ -164,8 +171,9 @@ export class Engine {
     if (this.elo === null) {
       this.stockfish.postMessage('setoption name UCI_LimitStrength value false');
     } else {
+      const clampedElo = Math.max(this.eloRange.min, Math.min(this.eloRange.max, Math.round(this.elo)));
       this.stockfish.postMessage('setoption name UCI_LimitStrength value true');
-      this.stockfish.postMessage(`setoption name UCI_Elo value ${Math.round(this.elo)}`);
+      this.stockfish.postMessage(`setoption name UCI_Elo value ${clampedElo}`);
     }
   }
 
@@ -175,11 +183,11 @@ export class Engine {
    */
   public setStrength(elo: number | null) {
     this.elo = elo;
-    if (this.isReady) this.applyStrength();
+    if (!this.disposed && this.isReady) this.applyStrength();
   }
 
   public evaluatePosition(fen: string, depth: number = 18, searchId?: number) {
-    if (!this.isReady) return;
+    if (this.disposed || !this.isReady) return;
 
     const resolvedSearchId = searchId ?? this.nextSearchId++;
     this.lastRequest = { fen, depth, searchId: resolvedSearchId };
@@ -202,6 +210,7 @@ export class Engine {
   }
 
   public stop() {
+    if (this.disposed) return;
     if (this.isSearching) {
       this.pendingGo = null; // Drop any queued evaluation
       this.lastRequestDone = true;
@@ -210,7 +219,14 @@ export class Engine {
   }
 
   public quit() {
+    this.disposed = true;
+    this.isReady = false;
+    this.isSearching = false;
+    this.pendingGo = null;
+    this.lastRequestDone = true;
     clearTimeout(this.watchdog);
+    this.stockfish.onmessage = null;
+    this.stockfish.onerror = null;
     this.stockfish.postMessage('quit');
     this.stockfish.terminate();
   }

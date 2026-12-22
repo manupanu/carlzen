@@ -11,7 +11,7 @@ import { analyzeFullGame } from './gameReviewer';
 import { SettingsSheet } from './SettingsSheet';
 import { SessionTabs, type HistEntry } from './SessionTabs';
 import { applyLivePosition } from './live/applyPosition';
-import { grade, movePlayed, winShareLost, type WhiteScore } from './live/review';
+import { describeReview, grade, movePlayed, winShareLost, type WhiteScore } from './live/review';
 import type { LivePosition } from './live/controller';
 import { LivePanel } from './live/LivePanel';
 import { useLiveController } from './live/useLiveController';
@@ -53,6 +53,7 @@ function App() {
   // 1. Session & Sync management
   const {
     sessions,
+    setSessions,
     activeSessionId,
     setActiveSessionId,
     syncToken,
@@ -138,13 +139,50 @@ function App() {
   // Play vs Computer & Game Review state
   const [playMode, setPlayMode] = useState<PlayMode>('analysis');
   const [isAnalyzingGame, setIsAnalyzingGame] = useState(false);
+  const [analyzingSessionId, setAnalyzingSessionId] = useState<string | null>(null);
   const [reviewProgress, setReviewProgress] = useState<{ current: number; total: number } | null>(null);
-  const [evalScores, setEvalScores] = useState<WhiteScore[]>([]);
+  const [evalScoresBySession, setEvalScoresBySession] = useState<
+    Record<string, { movesKey: string; scores: WhiteScore[] }>
+  >({});
   const gameReviewAbortRef = useRef<AbortController | null>(null);
+  const copyTimerRef = useRef<number | undefined>(undefined);
+  const copyPgnTimerRef = useRef<number | undefined>(undefined);
+  const coachActionsRef = useRef<{
+    request: (fen: string, move: string, moveUci?: string) => void;
+    abort: () => void;
+  }>({
+    request: () => {},
+    abort: () => {},
+  });
+
+  useEffect(() => {
+    return () => {
+      gameReviewAbortRef.current?.abort();
+      window.clearTimeout(copyTimerRef.current);
+      window.clearTimeout(copyPgnTimerRef.current);
+    };
+  }, []);
+
+  const playedMoveHistory = useMemo(() => undoStack.map((entry) => entry.san), [undoStack]);
 
   const fullMoveHistory = useMemo(() => {
     return [...undoStack, ...redoStack].map((entry) => entry.san);
   }, [undoStack, redoStack]);
+
+  const currentStartFen = useMemo(
+    () => (undoStack.length > 0 ? undoStack[0].fen : game.fen()),
+    [undoStack, game]
+  );
+
+  const currentMovesKey = useMemo(
+    () => `${currentStartFen}|${fullMoveHistory.join(' ')}`,
+    [currentStartFen, fullMoveHistory]
+  );
+
+  const evalScores = useMemo(() => {
+    const entry = evalScoresBySession[activeSession.id];
+    return entry && entry.movesKey === currentMovesKey ? entry.scores : [];
+  }, [evalScoresBySession, activeSession.id, currentMovesKey]);
 
   const activeMoveIndex = undoStack.length - 1;
 
@@ -153,12 +191,21 @@ function App() {
   }, [undoStack, redoStack]);
 
   const currentOpening = useMemo(() => {
-    return identifyOpening(fullMoveHistory, game.fen());
-  }, [fullMoveHistory, game]);
+    return identifyOpening(playedMoveHistory, game.fen());
+  }, [playedMoveHistory, game]);
 
   const materialBalance = useMemo(() => {
     return getMaterialBalance(game.fen());
   }, [game]);
+
+  const lastEntry = undoStack.at(-1);
+  const lastVerdict = useMemo(
+    () =>
+      lastEntry?.review
+        ? { text: describeReview(lastEntry.san, lastEntry.review), grade: lastEntry.review.grade }
+        : null,
+    [lastEntry]
+  );
 
   const isComputerTurn = useMemo(() => {
     if (game.isGameOver()) return false;
@@ -175,8 +222,8 @@ function App() {
     isStalemate: game.isStalemate(),
     turn: game.turn(),
     onRecordAnalysis: recordAnalysis,
-    onRequestCoaching: (f, move, uci) => coach.requestCoachingAdvice(f, move, uci),
-    onStopCoaching: () => coach.abortCoaching(),
+    onRequestCoaching: (f, move, uci) => coachActionsRef.current.request(f, move, uci),
+    onStopCoaching: () => coachActionsRef.current.abort(),
   });
 
   const {
@@ -195,6 +242,8 @@ function App() {
     isAnalyzing,
     analysisStatus,
     analysisDepth,
+    analysisStage,
+    analysisFen,
     engineLines,
   } = engineProps;
 
@@ -205,10 +254,17 @@ function App() {
     engineScore,
     evaluation,
     multiPvs,
-    moveHistory: fullMoveHistory,
+    moveHistory: playedMoveHistory,
     isSharingScreen: liveState.sharing,
     isOnline,
   });
+
+  useEffect(() => {
+    coachActionsRef.current = {
+      request: coach.requestCoachingAdvice,
+      abort: coach.abortCoaching,
+    };
+  }, [coach.requestCoachingAdvice, coach.abortCoaching]);
 
   const { aiCoachEnabled, setAiCoachEnabled, coachAdvice, isCoaching } = coach;
 
@@ -234,14 +290,24 @@ function App() {
     updateActiveSession,
   });
 
-  // Computer reply move effect
+  // Computer reply move effect: wait for the completed bestmove on the current position
+  const currentFen = game.fen();
   useEffect(() => {
-    if (!isComputerTurn || !bestMoveUCI || isCoaching) return;
+    if (
+      !isComputerTurn ||
+      !bestMoveUCI ||
+      isAnalyzing ||
+      analysisStage !== 'idle' ||
+      analysisFen !== currentFen ||
+      isCoaching
+    ) {
+      return;
+    }
     const timer = setTimeout(() => {
       makeMoveUCI(bestMoveUCI);
     }, 450);
     return () => clearTimeout(timer);
-  }, [isComputerTurn, bestMoveUCI, makeMoveUCI, isCoaching]);
+  }, [isComputerTurn, bestMoveUCI, isAnalyzing, analysisStage, analysisFen, currentFen, makeMoveUCI, isCoaching]);
 
   const handleSetPlayMode = useCallback(
     (mode: PlayMode) => {
@@ -263,92 +329,141 @@ function App() {
   // Full game review execution
   const handleAnalyzeGame = useCallback(async () => {
     if (fullMoveHistory.length === 0 || isAnalyzingGame) return;
+    const controller = new AbortController();
+    const targetSessionId = activeSession.id;
+    const targetMovesKey = currentMovesKey;
+    const startFen = currentStartFen;
+    const movesToAnalyze = [...fullMoveHistory];
+
     gameReviewAbortRef.current?.abort();
-    gameReviewAbortRef.current = new AbortController();
+    gameReviewAbortRef.current = controller;
     setIsAnalyzingGame(true);
-    setReviewProgress({ current: 0, total: fullMoveHistory.length + 1 });
+    setAnalyzingSessionId(targetSessionId);
+    setReviewProgress({ current: 0, total: movesToAnalyze.length + 1 });
 
     try {
-      const allEntries = [...undoStack, ...redoStack];
-      const startFen = allEntries[0]?.fen || START_FEN;
       const result = await analyzeFullGame(
-        fullMoveHistory,
+        movesToAnalyze,
         startFen,
         10,
-        (progress) => setReviewProgress(progress),
-        gameReviewAbortRef.current.signal
+        (progress) => {
+          if (gameReviewAbortRef.current === controller) {
+            setReviewProgress(progress);
+          }
+        },
+        controller.signal
       );
 
-      setEvalScores(result.positionEvals.map((e) => e.score));
+      if (controller.signal.aborted) {
+        return;
+      }
 
-      updateActiveSession((session) => {
-        const sessionAllEntries = [...session.undoStack, ...session.redoStack];
-        const updated = sessionAllEntries.map((entry, idx) => ({
-          ...entry,
-          review: result.reviews[idx] ?? entry.review,
-        }));
-        return {
-          ...session,
-          undoStack: updated.slice(0, session.undoStack.length),
-          redoStack: updated.slice(session.undoStack.length),
-        };
-      });
+      setEvalScoresBySession((prev) => ({
+        ...prev,
+        [targetSessionId]: {
+          movesKey: targetMovesKey,
+          scores: result.positionEvals.map((e) => e.score),
+        },
+      }));
+
+      setSessions((prev) =>
+        prev.map((session) => {
+          if (session.id !== targetSessionId) return session;
+          const sessionAllEntries = [...session.undoStack, ...session.redoStack];
+          const sessionStartFen = session.undoStack.length > 0 ? session.undoStack[0].fen : session.fen;
+          const sessionMovesKey = `${sessionStartFen}|${sessionAllEntries.map((e) => e.san).join(' ')}`;
+          if (sessionMovesKey !== targetMovesKey) return session;
+
+          const updated = sessionAllEntries.map((entry, idx) => ({
+            ...entry,
+            review: result.reviews[idx] ?? entry.review,
+          }));
+          return {
+            ...session,
+            undoStack: updated.slice(0, session.undoStack.length),
+            redoStack: updated.slice(session.undoStack.length),
+            updatedAt: Date.now(),
+          };
+        })
+      );
     } catch (err: unknown) {
       if (!(err instanceof DOMException && err.name === 'AbortError')) {
         console.error('Game analysis failed:', err);
       }
     } finally {
-      setIsAnalyzingGame(false);
-      setReviewProgress(null);
+      if (gameReviewAbortRef.current === controller) {
+        gameReviewAbortRef.current = null;
+        setIsAnalyzingGame(false);
+        setAnalyzingSessionId(null);
+        setReviewProgress(null);
+      }
     }
-  }, [fullMoveHistory, isAnalyzingGame, undoStack, redoStack, updateActiveSession]);
+  }, [fullMoveHistory, isAnalyzingGame, activeSession.id, currentMovesKey, currentStartFen, setSessions]);
 
   const handleCancelAnalysis = useCallback(() => {
     gameReviewAbortRef.current?.abort();
+    gameReviewAbortRef.current = null;
     setIsAnalyzingGame(false);
+    setAnalyzingSessionId(null);
     setReviewProgress(null);
   }, []);
 
   // Board navigation actions
   const handleUndo = useCallback(() => {
-    if (undoStack.length === 0) return;
     setSelectedSquare(null);
     setPendingPromotion(null);
-    const steps = playMode !== 'analysis' && undoStack.length >= 2 ? 2 : 1;
-    const targetEntry = undoStack[undoStack.length - steps];
-    const currentFen = game.fen();
     updateActiveSession((session) => {
+      if (session.undoStack.length === 0) return session;
+      const turnNow = session.fen.split(' ')[1];
+      const computerToMove =
+        (playMode === 'play-white' && turnNow === 'b') ||
+        (playMode === 'play-black' && turnNow === 'w');
+      const steps = playMode !== 'analysis' && !computerToMove && session.undoStack.length >= 2 ? 2 : 1;
+      const remainingUndo = session.undoStack.slice(0, session.undoStack.length - steps);
       const removed = session.undoStack.slice(session.undoStack.length - steps);
+      const targetFen = removed[0].fen;
+      const redoEntries: HistEntry[] = removed.map((e, idx) => ({
+        fen: idx + 1 < removed.length ? removed[idx + 1].fen : session.fen,
+        san: e.san,
+        ...(e.review ? { review: e.review } : {}),
+      }));
+      const prevEntry = remainingUndo.at(-1);
+      const prevPlayed = prevEntry ? movePlayed(prevEntry.fen, targetFen) : null;
       return {
         ...session,
-        fen: targetEntry.fen,
-        undoStack: session.undoStack.slice(0, session.undoStack.length - steps),
-        redoStack: [
-          ...removed.map((e, idx) => ({
-            fen: idx === 0 ? currentFen : removed[idx - 1].fen,
-            san: e.san,
-          })),
-          ...session.redoStack,
-        ],
-        lastMove: null,
+        fen: targetFen,
+        undoStack: remainingUndo,
+        redoStack: [...redoEntries, ...session.redoStack],
+        lastMove: prevPlayed ? { from: prevPlayed.uci.slice(0, 2), to: prevPlayed.uci.slice(2, 4) } : null,
       };
     });
-  }, [undoStack, playMode, game, setSelectedSquare, setPendingPromotion, updateActiveSession]);
+  }, [playMode, setSelectedSquare, setPendingPromotion, updateActiveSession]);
 
   const handleRedo = useCallback(() => {
-    if (redoStack.length === 0) return;
     setSelectedSquare(null);
     setPendingPromotion(null);
-    const entry = redoStack[0];
-    const currentFen = game.fen();
-    updateActiveSession((session) => ({
-      ...session,
-      fen: entry.fen,
-      undoStack: [...session.undoStack, { fen: currentFen, san: entry.san }],
-      redoStack: session.redoStack.slice(1),
-      lastMove: null,
-    }));
-  }, [redoStack, game, setSelectedSquare, setPendingPromotion, updateActiveSession]);
+    updateActiveSession((session) => {
+      if (session.redoStack.length === 0) return session;
+      const entry = session.redoStack[0];
+      let lastMoveObj: { from: string; to: string } | null = null;
+      try {
+        const played = new Chess(session.fen).move(entry.san);
+        lastMoveObj = { from: played.from, to: played.to };
+      } catch {
+        lastMoveObj = null;
+      }
+      return {
+        ...session,
+        fen: entry.fen,
+        undoStack: [
+          ...session.undoStack,
+          { fen: session.fen, san: entry.san, ...(entry.review ? { review: entry.review } : {}) },
+        ],
+        redoStack: session.redoStack.slice(1),
+        lastMove: lastMoveObj,
+      };
+    });
+  }, [setSelectedSquare, setPendingPromotion, updateActiveSession]);
 
   const handleFlip = useCallback(() => {
     updateActiveSession((session) => ({
@@ -364,6 +479,15 @@ function App() {
     ) {
       return;
     }
+    if (analyzingSessionId === activeSession.id) {
+      handleCancelAnalysis();
+    }
+    setEvalScoresBySession((prev) => {
+      if (!(activeSession.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[activeSession.id];
+      return next;
+    });
     setSelectedSquare(null);
     setPendingPromotion(null);
     updateActiveSession((session) => ({
@@ -389,26 +513,41 @@ function App() {
         const tempGame = new Chess(startFen);
         const target = Math.max(-1, Math.min(targetIndex, allEntries.length - 1));
         const newUndoStack: HistEntry[] = [];
+        const newRedoStack: HistEntry[] = [];
+        let boardFen = startFen;
         let lastMoveObj: { from: string; to: string } | null = null;
 
-        for (let i = 0; i <= target; i++) {
+        for (let i = 0; i < allEntries.length; i++) {
           const entry = allEntries[i];
           const beforeFen = tempGame.fen();
           try {
             const played = tempGame.move(entry.san);
-            newUndoStack.push({ fen: beforeFen, san: played.san, review: entry.review });
-            if (i === target) {
-              lastMoveObj = { from: played.from, to: played.to };
+            const afterFen = tempGame.fen();
+            if (i <= target) {
+              newUndoStack.push({
+                fen: beforeFen,
+                san: played.san,
+                ...(entry.review ? { review: entry.review } : {}),
+              });
+              boardFen = afterFen;
+              if (i === target) {
+                lastMoveObj = { from: played.from, to: played.to };
+              }
+            } else {
+              newRedoStack.push({
+                fen: afterFen,
+                san: played.san,
+                ...(entry.review ? { review: entry.review } : {}),
+              });
             }
           } catch {
             break;
           }
         }
 
-        const newRedoStack: HistEntry[] = allEntries.slice(newUndoStack.length);
         return {
           ...session,
-          fen: tempGame.fen(),
+          fen: boardFen,
           undoStack: newUndoStack,
           redoStack: newRedoStack,
           lastMove: lastMoveObj,
@@ -440,7 +579,7 @@ function App() {
         return;
       }
 
-      if (isSettingsOpen || event.altKey) return;
+      if (isSettingsOpen || pendingPromotion || event.altKey) return;
       if (event.key === 'ArrowLeft') {
         event.preventDefault();
         handleUndo();
@@ -454,19 +593,19 @@ function App() {
 
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [handleUndo, handleRedo, handleFlip, isSettingsOpen]);
+  }, [handleUndo, handleRedo, handleFlip, isSettingsOpen, pendingPromotion]);
 
   // FEN / PGN paste handler
   useEffect(() => {
     const trimmed = fenInput.trim();
     if (!trimmed) {
-      setFenError('');
-      return;
+      const clearTimer = window.setTimeout(() => setFenError(''), 0);
+      return () => window.clearTimeout(clearTimer);
     }
 
     const timer = window.setTimeout(() => {
       try {
-        const isPgn = trimmed.startsWith('1.') || trimmed.includes('[Event');
+        const isPgn = /^\[[A-Za-z]+\s+"/.test(trimmed) || /^1\./.test(trimmed);
         const newGame = new Chess();
         let initFen = newGame.fen();
         const newUndoStack: HistEntry[] = [];
@@ -519,9 +658,14 @@ function App() {
   }, [fenInput, setSelectedSquare, setPendingPromotion, updateActiveSession]);
 
   const handleCopyFen = () => {
-    void navigator.clipboard.writeText(game.fen());
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 2000);
+    navigator.clipboard
+      .writeText(game.fen())
+      .then(() => {
+        setCopied(true);
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = window.setTimeout(() => setCopied(false), 2000);
+      })
+      .catch(() => {});
   };
 
   const handleCopyPgn = () => {
@@ -539,9 +683,14 @@ function App() {
       tempGame = new Chess(game.fen());
     }
 
-    void navigator.clipboard.writeText(tempGame.pgn());
-    setCopiedPgn(true);
-    window.setTimeout(() => setCopiedPgn(false), 2000);
+    navigator.clipboard
+      .writeText(tempGame.pgn())
+      .then(() => {
+        setCopiedPgn(true);
+        window.clearTimeout(copyPgnTimerRef.current);
+        copyPgnTimerRef.current = window.setTimeout(() => setCopiedPgn(false), 2000);
+      })
+      .catch(() => {});
   };
 
   // PWA install prompt handler
@@ -659,13 +808,14 @@ function App() {
         eloRange={eloRange}
         aiCoachEnabled={aiCoachEnabled}
         setAiCoachEnabled={setAiCoachEnabled}
-        liveSlot={<LivePanel controller={liveController} live={liveState} verdict={null} />}
+        liveSlot={<LivePanel controller={liveController} live={liveState} verdict={lastVerdict} />}
         moveReviews={fullMoveReviews}
         evalScores={evalScores}
+        firstMoveIsBlack={currentStartFen.split(' ')[1] === 'b'}
         opening={currentOpening}
         onAnalyzeGame={handleAnalyzeGame}
-        isAnalyzingGame={isAnalyzingGame}
-        reviewProgress={reviewProgress}
+        isAnalyzingGame={isAnalyzingGame && analyzingSessionId === activeSession.id}
+        reviewProgress={analyzingSessionId === activeSession.id ? reviewProgress : null}
         onCancelAnalysis={handleCancelAnalysis}
         coachProps={{
           evaluation,
@@ -718,7 +868,7 @@ function App() {
           <CapturedPieces
             playerName={boardOrientation === 'black' ? 'White' : 'Black'}
             captured={boardOrientation === 'black' ? materialBalance.white.captured : materialBalance.black.captured}
-            capturedColor={boardOrientation === 'black' ? 'w' : 'b'}
+            capturedColor={boardOrientation === 'black' ? 'b' : 'w'}
             advantage={boardOrientation === 'black' ? Math.max(0, materialBalance.diff) : Math.max(0, -materialBalance.diff)}
           />
 
@@ -735,7 +885,7 @@ function App() {
           <CapturedPieces
             playerName={boardOrientation === 'black' ? 'Black' : 'White'}
             captured={boardOrientation === 'black' ? materialBalance.black.captured : materialBalance.white.captured}
-            capturedColor={boardOrientation === 'black' ? 'b' : 'w'}
+            capturedColor={boardOrientation === 'black' ? 'w' : 'b'}
             advantage={boardOrientation === 'black' ? Math.max(0, -materialBalance.diff) : Math.max(0, materialBalance.diff)}
           />
 

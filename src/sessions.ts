@@ -29,13 +29,22 @@ export function normalizeHistoryEntry(value: unknown): HistEntry | null {
   return review ? { fen: value.fen, san: value.san, review } : { fen: value.fen, san: value.san };
 }
 
+export function isValidFen(fen: string): boolean {
+  try {
+    new Chess(fen);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function createSession(
   name: string,
   overrides: Partial<Session> = {},
   timestamp = Date.now()
 ): Session {
   return {
-    id: overrides.id ?? timestamp.toString(36),
+    id: overrides.id ?? `${timestamp.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
     name,
     fen: overrides.fen ?? START_FEN,
     orientation: overrides.orientation ?? 'white',
@@ -62,10 +71,13 @@ export function normalizeSession(value: unknown, index: number, fallbackUpdatedA
       ? { from: value.lastMove.from, to: value.lastMove.to }
       : null;
 
+  const rawFen = typeof value.fen === 'string' && value.fen.trim() ? value.fen.trim() : START_FEN;
+  const fen = isValidFen(rawFen) ? rawFen : START_FEN;
+
   return {
     id: value.id,
     name: typeof value.name === 'string' && value.name.trim() ? value.name : `Game ${index + 1}`,
-    fen: typeof value.fen === 'string' && value.fen.trim() ? value.fen : START_FEN,
+    fen,
     orientation: value.orientation === 'black' ? 'black' : 'white',
     undoStack,
     redoStack,
@@ -106,7 +118,12 @@ export function isTrivialState(sessions: Session[], activeSessionId: string): bo
 }
 
 export function uciLineToSan(fen: string, uciMoves: string[]): string[] {
-  const game = new Chess(fen);
+  let game: Chess;
+  try {
+    game = new Chess(fen);
+  } catch {
+    return [];
+  }
   const sanMoves: string[] = [];
 
   for (const move of uciMoves) {

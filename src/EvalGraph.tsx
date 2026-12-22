@@ -1,11 +1,19 @@
 import { useMemo, useState } from 'react';
 import { FaBolt, FaTimes } from 'react-icons/fa';
-import { whiteShare, type MoveReview, type WhiteScore, summarizeGameReviews, GRADE_TEXT, type Grade } from './live/review';
+import {
+  whiteShare,
+  type MoveReview,
+  type WhiteScore,
+  summarizeReviews,
+  GRADE_TEXT,
+  type Grade,
+} from './live/review';
 
 interface EvalGraphProps {
   moves: string[];
   reviews: (MoveReview | undefined)[];
   evals?: WhiteScore[];
+  firstMoveIsBlack?: boolean;
   activeMoveIndex: number;
   onSelectMove: (index: number) => void;
   onAnalyzeGame: () => void;
@@ -18,10 +26,25 @@ const GRAPH_WIDTH = 300;
 const GRAPH_HEIGHT = 70;
 const BASELINE_Y = GRAPH_HEIGHT / 2;
 
+function clampShare(share: number): number {
+  return Math.max(0.04, Math.min(0.96, share));
+}
+
+function formatScore(score: WhiteScore | undefined): string {
+  if (!score) return '';
+  if (score.mate !== undefined) {
+    return score.mate > 0 ? `M+${score.mate}` : `M${score.mate}`;
+  }
+  const cp = score.cp ?? 0;
+  const val = (cp / 100).toFixed(2);
+  return cp > 0 ? `+${val}` : val;
+}
+
 export function EvalGraph({
   moves,
   reviews,
   evals = [],
+  firstMoveIsBlack = false,
   activeMoveIndex,
   onSelectMove,
   onAnalyzeGame,
@@ -31,31 +54,40 @@ export function EvalGraph({
 }: EvalGraphProps) {
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
 
+  const hasEvalCurve = evals.length >= 2 && moves.length > 0;
+
   const points = useMemo(() => {
     const totalMoves = moves.length;
-    if (totalMoves === 0) return [];
+    if (totalMoves === 0 || evals.length < 2) return [];
 
-    // For each move, calculate share: from evals if available, or reconstruct from reviews
-    const pts: Array<{ x: number; y: number; moveIndex: number; grade?: Grade; san: string; share: number }> = [];
+    const pts: Array<{
+      x: number;
+      y: number;
+      moveIndex: number;
+      grade?: Grade;
+      san: string;
+      share: number;
+      evalLabel: string;
+    }> = [];
 
-    // Add start position (even)
     const startShare = evals[0] ? whiteShare(evals[0]) : 0.5;
     pts.push({
       x: 0,
-      y: GRAPH_HEIGHT - startShare * GRAPH_HEIGHT,
+      y: GRAPH_HEIGHT - clampShare(startShare) * GRAPH_HEIGHT,
       moveIndex: -1,
       san: 'Start',
       share: startShare,
+      evalLabel: formatScore(evals[0]),
     });
 
     const stepX = totalMoves > 1 ? GRAPH_WIDTH / totalMoves : GRAPH_WIDTH;
 
     for (let i = 0; i < totalMoves; i++) {
       const evalScore = evals[i + 1];
-      const share = evalScore ? whiteShare(evalScore) : 0.5;
+      if (!evalScore) break;
+      const share = whiteShare(evalScore);
       const x = Math.min(GRAPH_WIDTH, Math.max(0, (i + 1) * stepX));
-      const clampedShare = Math.max(0.04, Math.min(0.96, share));
-      const y = GRAPH_HEIGHT - clampedShare * GRAPH_HEIGHT;
+      const y = GRAPH_HEIGHT - clampShare(share) * GRAPH_HEIGHT;
       const rev = reviews[i];
 
       pts.push({
@@ -65,6 +97,7 @@ export function EvalGraph({
         grade: rev?.grade,
         san: moves[i],
         share,
+        evalLabel: formatScore(evalScore),
       });
     }
 
@@ -83,9 +116,22 @@ export function EvalGraph({
     return `${svgPath} L ${last.x.toFixed(1)},${BASELINE_Y} L ${first.x.toFixed(1)},${BASELINE_Y} Z`;
   }, [svgPath, points]);
 
-  const gameSummary = useMemo(() => summarizeGameReviews(reviews), [reviews]);
+  const gameSummary = useMemo(() => {
+    const overall = summarizeReviews(reviews);
+    const whiteReviews = reviews.filter((_, idx) => (firstMoveIsBlack ? idx % 2 === 1 : idx % 2 === 0));
+    const blackReviews = reviews.filter((_, idx) => (firstMoveIsBlack ? idx % 2 === 0 : idx % 2 === 1));
+    return {
+      overall,
+      white: summarizeReviews(whiteReviews),
+      black: summarizeReviews(blackReviews),
+    };
+  }, [reviews, firstMoveIsBlack]);
 
   const activePoint = points.find((p) => p.moveIndex === (hoveredIndex ?? activeMoveIndex));
+  const progressPct =
+    reviewProgress && reviewProgress.total > 0
+      ? Math.min(100, Math.max(0, Math.round((reviewProgress.current / reviewProgress.total) * 100)))
+      : 0;
 
   return (
     <div className="eval-graph-card">
@@ -115,12 +161,17 @@ export function EvalGraph({
 
       {isAnalyzingGame && reviewProgress && (
         <div className="review-progress-row">
-          <div className="review-progress-track">
+          <div
+            className="review-progress-track"
+            role="progressbar"
+            aria-label="Game review progress"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={progressPct}
+          >
             <div
               className="review-progress-fill"
-              style={{
-                width: `${Math.round((reviewProgress.current / reviewProgress.total) * 100)}%`,
-              }}
+              style={{ width: `${progressPct}%` }}
             />
           </div>
           <span className="review-progress-text">
@@ -129,7 +180,7 @@ export function EvalGraph({
         </div>
       )}
 
-      {points.length > 1 && (
+      {hasEvalCurve && points.length > 1 && (
         <div className="eval-svg-container" onMouseLeave={() => setHoveredIndex(null)}>
           <svg
             viewBox={`0 0 ${GRAPH_WIDTH} ${GRAPH_HEIGHT}`}
@@ -220,19 +271,33 @@ export function EvalGraph({
             )}
           </svg>
 
-          {/* Transparent click targets for each move */}
+          {/* Transparent non-overlapping click targets for each move */}
           <div className="eval-click-overlay">
-            {points.map((pt) => (
-              <button
-                key={pt.moveIndex}
-                type="button"
-                className={`eval-step-target ${pt.moveIndex === activeMoveIndex ? 'active' : ''}`}
-                style={{ left: `${(pt.x / GRAPH_WIDTH) * 100}%` }}
-                onClick={() => onSelectMove(pt.moveIndex)}
-                onMouseEnter={() => setHoveredIndex(pt.moveIndex)}
-                aria-label={`Jump to move ${pt.moveIndex >= 0 ? pt.san : 'Start'}`}
-              />
-            ))}
+            {points.map((pt, idx) => {
+              const prevX = idx > 0 ? points[idx - 1].x : 0;
+              const nextX = idx < points.length - 1 ? points[idx + 1].x : GRAPH_WIDTH;
+              const startX = idx === 0 ? 0 : (prevX + pt.x) / 2;
+              const endX = idx === points.length - 1 ? GRAPH_WIDTH : (pt.x + nextX) / 2;
+              const leftPct = (startX / GRAPH_WIDTH) * 100;
+              const widthPct = ((endX - startX) / GRAPH_WIDTH) * 100;
+              const moveLabel =
+                pt.moveIndex >= 0
+                  ? `${Math.floor(pt.moveIndex / 2) + 1}${pt.moveIndex % 2 === 0 ? '.' : '...'} ${pt.san}`
+                  : 'Start';
+              const titleText = pt.evalLabel ? `${moveLabel} (${pt.evalLabel})` : moveLabel;
+              return (
+                <button
+                  key={pt.moveIndex}
+                  type="button"
+                  className={`eval-step-target ${pt.moveIndex === activeMoveIndex ? 'active' : ''}`}
+                  style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+                  onClick={() => onSelectMove(pt.moveIndex)}
+                  onMouseEnter={() => setHoveredIndex(pt.moveIndex)}
+                  title={titleText}
+                  aria-label={`Jump to move ${pt.moveIndex >= 0 ? pt.san : 'Start'}${pt.evalLabel ? `, eval ${pt.evalLabel}` : ''}`}
+                />
+              );
+            })}
           </div>
         </div>
       )}
@@ -242,7 +307,7 @@ export function EvalGraph({
         <div className="accuracy-cards-grid">
           <div className="accuracy-card white-accuracy">
             <div className="accuracy-label">White</div>
-            <div className="accuracy-value">{gameSummary.white?.accuracy ?? 100}%</div>
+            <div className="accuracy-value">{gameSummary.white ? `${gameSummary.white.accuracy}%` : '—'}</div>
             {gameSummary.white && (
               <div className="accuracy-counts">
                 {(['inaccuracy', 'mistake', 'blunder'] as Grade[])
@@ -257,7 +322,7 @@ export function EvalGraph({
           </div>
           <div className="accuracy-card black-accuracy">
             <div className="accuracy-label">Black</div>
-            <div className="accuracy-value">{gameSummary.black?.accuracy ?? 100}%</div>
+            <div className="accuracy-value">{gameSummary.black ? `${gameSummary.black.accuracy}%` : '—'}</div>
             {gameSummary.black && (
               <div className="accuracy-counts">
                 {(['inaccuracy', 'mistake', 'blunder'] as Grade[])

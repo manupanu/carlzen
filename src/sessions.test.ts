@@ -46,5 +46,17 @@ describe('sessions', () => {
 
   it('converts UCI lines to SAN and stops at an illegal move', () => {
     expect(uciLineToSan(START_FEN, ['e2e4', 'e7e5', 'a1a5'])).toEqual(['e4', 'e5']);
+    expect(uciLineToSan('not-a-fen', ['e2e4'])).toEqual([]);
+  });
+
+  it('falls back to START_FEN when normalizing an invalid FEN string', () => {
+    const s = normalizeSession({ id: 'bad-fen', fen: 'totally invalid fen' }, 0, 123)!;
+    expect(s.fen).toBe(START_FEN);
+  });
+
+  it('generates distinct IDs for sessions created at the same timestamp', () => {
+    const a = createSession('Game 1', {}, 1000);
+    const b = createSession('Game 2', {}, 1000);
+    expect(a.id).not.toBe(b.id);
   });
 });

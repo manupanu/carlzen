@@ -49,6 +49,18 @@ describe('PromotionModal', () => {
     expect(onCancel).toHaveBeenCalled();
   });
 
+  it('ignores keyboard shortcuts when modifier keys are held', () => {
+    const onSelect = vi.fn();
+    const onCancel = vi.fn();
+
+    render(<PromotionModal color="w" onSelect={onSelect} onCancel={onCancel} />);
+
+    fireEvent.keyDown(window, { key: 'r', ctrlKey: true });
+    fireEvent.keyDown(window, { key: 'n', metaKey: true });
+    fireEvent.keyDown(window, { key: 'q', altKey: true });
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
   it('cancels when backdrop is clicked', () => {
     const onSelect = vi.fn();
     const onCancel = vi.fn();

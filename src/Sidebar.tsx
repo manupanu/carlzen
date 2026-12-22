@@ -17,6 +17,7 @@ interface SidebarProps {
   /** Review of each move in `moveHistory` (same order), where known. */
   moveReviews?: (MoveReview | undefined)[];
   evalScores?: WhiteScore[];
+  firstMoveIsBlack?: boolean;
   opening?: Opening | null;
   onAnalyzeGame?: () => void;
   isAnalyzingGame?: boolean;
@@ -45,6 +46,7 @@ export function Sidebar({
   onSelectMove,
   moveReviews = [],
   evalScores = [],
+  firstMoveIsBlack = false,
   opening,
   onAnalyzeGame,
   isAnalyzingGame = false,
@@ -65,8 +67,10 @@ export function Sidebar({
 
   useEffect(() => {
     const el = historyRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [moveHistory.length]);
+    if (el && activeMoveIndex === moveHistory.length - 1) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [moveHistory.length, activeMoveIndex]);
 
   return (
     <div className="sidebar">
@@ -112,6 +116,7 @@ export function Sidebar({
                 onClick={() => onSelectMove(-1)}
                 title="Jump to game start"
                 aria-label="Jump to start of game"
+                aria-current={activeMoveIndex === -1 ? 'step' : undefined}
               >
                 Start
               </button>
@@ -146,6 +151,7 @@ export function Sidebar({
                     }}
                     title={`Jump to ${moveHistory[whiteIndex]}`}
                     aria-label={`Move ${i + 1} White: ${moveHistory[whiteIndex]}`}
+                    aria-current={activeMoveIndex === whiteIndex ? 'step' : undefined}
                   >
                     {moveHistory[whiteIndex]}
                     {moveReviews[whiteIndex] && gradeSymbol(moveReviews[whiteIndex]!.grade)}
@@ -164,6 +170,7 @@ export function Sidebar({
                       }}
                       title={`Jump to ${moveHistory[blackIndex]}`}
                       aria-label={`Move ${i + 1} Black: ${moveHistory[blackIndex]}`}
+                      aria-current={activeMoveIndex === blackIndex ? 'step' : undefined}
                     >
                       {moveHistory[blackIndex]}
                       {moveReviews[blackIndex] && gradeSymbol(moveReviews[blackIndex]!.grade)}
@@ -189,6 +196,7 @@ export function Sidebar({
             moves={moveHistory}
             reviews={moveReviews}
             evals={evalScores}
+            firstMoveIsBlack={firstMoveIsBlack}
             activeMoveIndex={activeMoveIndex}
             onSelectMove={onSelectMove ?? (() => {})}
             onAnalyzeGame={onAnalyzeGame ?? (() => {})}

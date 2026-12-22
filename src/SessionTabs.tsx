@@ -112,6 +112,7 @@ export function SessionTabs({ sessions, activeId, onSelect, onAdd, onClose, onRe
             <button
               className="tab-close"
               onClick={(e) => onClose(session.id, e)}
+              onDoubleClick={(e) => e.stopPropagation()}
               title="Close game"
               aria-label={`Close ${session.name}`}
             >

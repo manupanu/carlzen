@@ -37,6 +37,7 @@ export function BoardControls({
         <button
           type="button"
           className={`mode-btn ${playMode === 'analysis' ? 'mode-active' : ''}`}
+          aria-pressed={playMode === 'analysis'}
           onClick={() => onSetPlayMode('analysis')}
           title="Analysis mode (manual moves for both sides)"
         >
@@ -45,6 +46,7 @@ export function BoardControls({
         <button
           type="button"
           className={`mode-btn ${playMode === 'play-white' ? 'mode-active' : ''}`}
+          aria-pressed={playMode === 'play-white'}
           onClick={() => onSetPlayMode('play-white')}
           title="Play as White against CarlZen computer"
         >
@@ -53,6 +55,7 @@ export function BoardControls({
         <button
           type="button"
           className={`mode-btn ${playMode === 'play-black' ? 'mode-active' : ''}`}
+          aria-pressed={playMode === 'play-black'}
           onClick={() => onSetPlayMode('play-black')}
           title="Play as Black against CarlZen computer"
         >
