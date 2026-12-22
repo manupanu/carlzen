@@ -280,9 +280,10 @@ export function EvalGraph({
               const endX = idx === points.length - 1 ? GRAPH_WIDTH : (pt.x + nextX) / 2;
               const leftPct = (startX / GRAPH_WIDTH) * 100;
               const widthPct = ((endX - startX) / GRAPH_WIDTH) * 100;
+              const plyIndex = pt.moveIndex + (firstMoveIsBlack ? 1 : 0);
               const moveLabel =
                 pt.moveIndex >= 0
-                  ? `${Math.floor(pt.moveIndex / 2) + 1}${pt.moveIndex % 2 === 0 ? '.' : '...'} ${pt.san}`
+                  ? `${Math.floor(plyIndex / 2) + 1}${plyIndex % 2 === 0 ? '.' : '...'} ${pt.san}`
                   : 'Start';
               const titleText = pt.evalLabel ? `${moveLabel} (${pt.evalLabel})` : moveLabel;
               return (

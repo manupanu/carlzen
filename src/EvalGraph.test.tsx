@@ -63,4 +63,43 @@ describe('EvalGraph', () => {
     fireEvent.click(stepBtn);
     expect(onSelectMove).toHaveBeenCalledWith(0);
   });
+
+  it('formats tooltip move numbering correctly when firstMoveIsBlack is true or false', () => {
+    const { rerender } = render(
+      <EvalGraph
+        moves={['e5', 'Nf3', 'Nc6']}
+        reviews={[undefined, undefined, undefined]}
+        evals={[{ cp: 0 }, { cp: -20 }, { cp: 30 }, { cp: 15 }]}
+        firstMoveIsBlack={true}
+        activeMoveIndex={2}
+        onSelectMove={vi.fn()}
+        onAnalyzeGame={vi.fn()}
+        isAnalyzingGame={false}
+        reviewProgress={null}
+      />
+    );
+
+    expect(screen.getByRole('button', { name: /Jump to move Start/i }).getAttribute('title')).toBe('Start (0.00)');
+    expect(screen.getByRole('button', { name: /Jump to move e5/i }).getAttribute('title')).toBe('1... e5 (-0.20)');
+    expect(screen.getByRole('button', { name: /Jump to move Nf3/i }).getAttribute('title')).toBe('2. Nf3 (+0.30)');
+    expect(screen.getByRole('button', { name: /Jump to move Nc6/i }).getAttribute('title')).toBe('2... Nc6 (+0.15)');
+
+    rerender(
+      <EvalGraph
+        moves={['e4', 'e5']}
+        reviews={[undefined, undefined]}
+        evals={[{ cp: 0 }, { cp: 20 }, { cp: 10 }]}
+        firstMoveIsBlack={false}
+        activeMoveIndex={1}
+        onSelectMove={vi.fn()}
+        onAnalyzeGame={vi.fn()}
+        isAnalyzingGame={false}
+        reviewProgress={null}
+      />
+    );
+
+    expect(screen.getByRole('button', { name: /Jump to move Start/i }).getAttribute('title')).toBe('Start (0.00)');
+    expect(screen.getByRole('button', { name: /Jump to move e4/i }).getAttribute('title')).toBe('1. e4 (+0.20)');
+    expect(screen.getByRole('button', { name: /Jump to move e5/i }).getAttribute('title')).toBe('1... e5 (+0.10)');
+  });
 });
