@@ -5,8 +5,19 @@ import type { MultiPvLine } from './sessions';
 import type { PlayMode } from './BoardControls';
 
 const UCI_MOVE_RE = /^[a-h][1-8][a-h][1-8][qrbn]?$/i;
+const SQUARE_RE = /^[a-h][1-8]$/;
 
-interface UseBoardInteractionsProps {
+export interface MovePlayedInfo {
+  san: string;
+  uci: string;
+  captured: boolean;
+  isCheck: boolean;
+  isCastle: boolean;
+  isPromotion: boolean;
+  isGameOver: boolean;
+}
+
+export interface UseBoardInteractionsProps {
   game: Chess;
   lastMove: { from: string; to: string } | null;
   undoStack: HistEntry[];
@@ -15,6 +26,13 @@ interface UseBoardInteractionsProps {
   playMode: PlayMode;
   isComputerTurn: boolean;
   updateActiveSession: (updater: (session: Session) => Session) => void;
+  hideEngineArrows?: boolean;
+  showThreat?: boolean;
+  threatUci?: string | null;
+  highlightedSquares?: string[];
+  hintArrowUci?: string | null;
+  onMovePlayed?: (info: MovePlayedInfo) => void;
+  interceptMove?: (uci: string, san: string) => boolean;
 }
 
 export function useBoardInteractions({
@@ -25,14 +43,32 @@ export function useBoardInteractions({
   playMode,
   isComputerTurn,
   updateActiveSession,
+  hideEngineArrows = false,
+  showThreat,
+  threatUci,
+  highlightedSquares,
+  hintArrowUci,
+  onMovePlayed,
+  interceptMove,
 }: UseBoardInteractionsProps) {
   const [selectedSquare, setSelectedSquare] = useState<string | null>(null);
   const [pendingPromotion, setPendingPromotion] = useState<{ from: string; to: string } | null>(null);
 
   const gameFenRef = useRef(game.fen());
+  const onMovePlayedRef = useRef(onMovePlayed);
+  const interceptMoveRef = useRef(interceptMove);
+
   useEffect(() => {
     gameFenRef.current = game.fen();
   }, [game]);
+
+  useEffect(() => {
+    onMovePlayedRef.current = onMovePlayed;
+  }, [onMovePlayed]);
+
+  useEffect(() => {
+    interceptMoveRef.current = interceptMove;
+  }, [interceptMove]);
 
   const executeMove = useCallback(
     (from: string, to: string, promotion: 'q' | 'r' | 'b' | 'n' = 'q') => {
@@ -43,6 +79,13 @@ export function useBoardInteractions({
         const move = gameCopy.move({ from, to, promotion });
         if (!move) {
           return false;
+        }
+
+        const uci = `${move.from}${move.to}${move.promotion ?? ''}`;
+        if (interceptMoveRef.current?.(uci, move.san)) {
+          setSelectedSquare(null);
+          setPendingPromotion(null);
+          return true;
         }
 
         updateActiveSession((session) => {
@@ -57,6 +100,17 @@ export function useBoardInteractions({
             lastMove: { from: move.from, to: move.to },
           };
         });
+
+        onMovePlayedRef.current?.({
+          san: move.san,
+          uci,
+          captured: Boolean(move.captured),
+          isCheck: gameCopy.isCheck(),
+          isCastle: move.isKingsideCastle() || move.isQueensideCastle(),
+          isPromotion: Boolean(move.promotion),
+          isGameOver: gameCopy.isGameOver(),
+        });
+
         setSelectedSquare(null);
         setPendingPromotion(null);
         return true;
@@ -183,6 +237,17 @@ export function useBoardInteractions({
       styles[lastMove.to] = { backgroundColor: 'rgba(255, 255, 100, 0.55)' };
     }
 
+    if (highlightedSquares && highlightedSquares.length > 0) {
+      for (const sq of highlightedSquares) {
+        if (!SQUARE_RE.test(sq)) continue;
+        styles[sq] = {
+          ...styles[sq],
+          backgroundColor: 'rgba(91, 141, 239, 0.38)',
+          boxShadow: 'inset 0 0 0 2px rgba(91, 141, 239, 0.9)',
+        };
+      }
+    }
+
     if (selectedSquare) {
       styles[selectedSquare] = {
         backgroundColor: 'rgba(91, 141, 239, 0.45)',
@@ -218,7 +283,7 @@ export function useBoardInteractions({
     }
 
     return styles;
-  }, [lastMove, selectedSquare, legalMovesForSelected, game]);
+  }, [lastMove, highlightedSquares, selectedSquare, legalMovesForSelected, game]);
 
   const arrows = useMemo(() => {
     if (game.isGameOver()) {
@@ -227,46 +292,65 @@ export function useBoardInteractions({
 
     const list: Array<{ startSquare: string; endSquare: string; color: string }> = [];
 
-    if (multiPvs.length === 0 && bestMoveUCI && UCI_MOVE_RE.test(bestMoveUCI)) {
+    // Hint Tier 3 arrow renders in amber/gold even when engine arrows are hidden
+    if (hintArrowUci && UCI_MOVE_RE.test(hintArrowUci)) {
       list.push({
-        startSquare: bestMoveUCI.slice(0, 2),
-        endSquare: bestMoveUCI.slice(2, 4),
-        color: '#33cc33',
+        startSquare: hintArrowUci.slice(0, 2),
+        endSquare: hintArrowUci.slice(2, 4),
+        color: 'rgba(245, 158, 11, 0.9)',
       });
-      return list;
     }
 
-    for (const line of multiPvs) {
-      if (!line.pv || line.pv.length === 0) {
-        continue;
-      }
-
-      const firstMove = line.pv[0];
-      if (!firstMove || !UCI_MOVE_RE.test(firstMove)) {
-        continue;
-      }
-      if (line.multipv === 1) {
+    if (!hideEngineArrows) {
+      if (multiPvs.length === 0 && bestMoveUCI && UCI_MOVE_RE.test(bestMoveUCI)) {
         list.push({
-          startSquare: firstMove.slice(0, 2),
-          endSquare: firstMove.slice(2, 4),
+          startSquare: bestMoveUCI.slice(0, 2),
+          endSquare: bestMoveUCI.slice(2, 4),
           color: '#33cc33',
         });
+      } else {
+        for (const line of multiPvs) {
+          if (!line.pv || line.pv.length === 0) {
+            continue;
+          }
 
-        if (line.pv.length > 1) {
-          const secondMove = line.pv[1];
-          if (secondMove && UCI_MOVE_RE.test(secondMove)) {
+          const firstMove = line.pv[0];
+          if (!firstMove || !UCI_MOVE_RE.test(firstMove)) {
+            continue;
+          }
+          if (line.multipv === 1) {
             list.push({
-              startSquare: secondMove.slice(0, 2),
-              endSquare: secondMove.slice(2, 4),
-              color: '#ff3333',
+              startSquare: firstMove.slice(0, 2),
+              endSquare: firstMove.slice(2, 4),
+              color: '#33cc33',
+            });
+
+            // Legacy PV reply red arrow only when caller hasn't opted into explicit showThreat control
+            if (showThreat === undefined && line.pv.length > 1) {
+              const secondMove = line.pv[1];
+              if (secondMove && UCI_MOVE_RE.test(secondMove)) {
+                list.push({
+                  startSquare: secondMove.slice(0, 2),
+                  endSquare: secondMove.slice(2, 4),
+                  color: '#ff3333',
+                });
+              }
+            }
+          } else {
+            list.push({
+              startSquare: firstMove.slice(0, 2),
+              endSquare: firstMove.slice(2, 4),
+              color: '#3399ff',
             });
           }
         }
-      } else {
+      }
+
+      if (showThreat && threatUci && UCI_MOVE_RE.test(threatUci)) {
         list.push({
-          startSquare: firstMove.slice(0, 2),
-          endSquare: firstMove.slice(2, 4),
-          color: '#3399ff',
+          startSquare: threatUci.slice(0, 2),
+          endSquare: threatUci.slice(2, 4),
+          color: 'rgba(239, 68, 68, 0.85)',
         });
       }
     }
@@ -280,7 +364,7 @@ export function useBoardInteractions({
       seen.add(key);
       return true;
     });
-  }, [bestMoveUCI, game, multiPvs]);
+  }, [bestMoveUCI, game, multiPvs, hideEngineArrows, showThreat, threatUci, hintArrowUci]);
 
   return {
     selectedSquare,

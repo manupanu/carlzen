@@ -1,13 +1,22 @@
 import { useState, useEffect, useRef, useCallback, startTransition } from 'react';
-import type { Session } from './SessionTabs';
+import { Chess } from 'chess.js';
+import type { HistEntry, Session } from './SessionTabs';
 import {
   START_FEN,
   createSession,
   isTrivialState,
+  isValidFen,
   normalizeSession,
   normalizeSessions,
+  type ParsedPgnGame,
 } from './sessions';
-import { pushSyncState, pullSyncState, type SyncState } from './sync';
+import {
+  pushSyncState,
+  pullSyncState,
+  type CoachPreferences,
+  type SyncState,
+} from './sync';
+import type { DrillItem } from './drills';
 import { MIN_TOKEN_LENGTH } from './SettingsSheet';
 
 const SESSIONS_KEY = 'carlzen_sessions';
@@ -24,7 +33,68 @@ export interface SessionBackupFile {
   };
 }
 
-export function useGameSessionSync(isOnline: boolean) {
+export interface UseGameSessionSyncOptions {
+  drills?: DrillItem[];
+  onMergeRemoteDrills?: (remoteDrills: DrillItem[]) => void;
+  preferences?: CoachPreferences;
+  onApplyRemotePreferences?: (remotePrefs: CoachPreferences) => void;
+}
+
+function cleanHeader(value: string | undefined): string {
+  const trimmed = value?.trim() ?? '';
+  return trimmed && trimmed !== '?' && trimmed !== '-' ? trimmed : '';
+}
+
+function formatParsedGameName(game: ParsedPgnGame, index: number): string {
+  const white = cleanHeader(game.headers?.White);
+  const black = cleanHeader(game.headers?.Black);
+  const event = cleanHeader(game.headers?.Event);
+  if (white && black) return `${white} vs ${black}`;
+  if (event) return event;
+  const title = game.title?.trim();
+  if (title) return title;
+  return `Imported Game ${index + 1}`;
+}
+
+function buildSessionFromParsedPgn(game: ParsedPgnGame, index: number, timestamp: number): Session {
+  const startFen = isValidFen(game.startFen) ? game.startFen : START_FEN;
+  const chess = new Chess(startFen);
+  const undoStack: HistEntry[] = [];
+  let lastMove: { from: string; to: string } | null = game.lastMove ?? null;
+
+  for (const san of game.moves) {
+    const prevFen = chess.fen();
+    try {
+      const played = chess.move(san);
+      undoStack.push({ fen: prevFen, san: played.san });
+      lastMove = { from: played.from, to: played.to };
+    } catch {
+      break;
+    }
+  }
+
+  return createSession(
+    formatParsedGameName(game, index),
+    {
+      id: `${timestamp.toString(36)}-${index}-${Math.random().toString(36).slice(2, 6)}`,
+      fen: chess.fen(),
+      undoStack,
+      redoStack: [],
+      lastMove,
+    },
+    timestamp
+  );
+}
+
+export function useGameSessionSync(isOnline: boolean, options?: UseGameSessionSyncOptions) {
+  const drills = options?.drills;
+  const preferences = options?.preferences;
+  const onMergeRemoteDrills = options?.onMergeRemoteDrills;
+  const onApplyRemotePreferences = options?.onApplyRemotePreferences;
+
+  const drillsKey = drills !== undefined ? JSON.stringify(drills) : undefined;
+  const preferencesKey = preferences !== undefined ? JSON.stringify(preferences) : undefined;
+
   const [sessions, setSessions] = useState<Session[]>(() => {
     const saved = localStorage.getItem(SESSIONS_KEY);
     if (saved) {
@@ -55,15 +125,34 @@ export function useGameSessionSync(isOnline: boolean) {
   const applyingRemoteStateRef = useRef(false);
   const repairingActiveSessionRef = useRef(false);
   const hasTrackedInitialStateRef = useRef(false);
+  const hasTrackedInitialExtrasRef = useRef(false);
   const syncInFlightRef = useRef(false);
   const syncTokenRef = useRef(syncToken.trim());
   const sessionsRef = useRef(sessions);
+  const activeSessionIdRef = useRef(activeSessionId);
   const previousSyncTokenRef = useRef(syncToken.trim());
+  const prevDrillsKeyRef = useRef<string | undefined>(drillsKey);
+  const prevPreferencesKeyRef = useRef<string | undefined>(preferencesKey);
+  const lastRemoteDrillsKeyRef = useRef<string | undefined>(undefined);
+  const lastRemotePreferencesKeyRef = useRef<string | undefined>(undefined);
+  const lastRemoteAppliedAtRef = useRef<number | null>(null);
+  const onMergeRemoteDrillsRef = useRef(onMergeRemoteDrills);
+  const onApplyRemotePreferencesRef = useRef(onApplyRemotePreferences);
   const syncSnapshotRef = useRef<SyncState>({
     sessions,
     activeSessionId,
     updatedAt: documentUpdatedAt,
+    ...(drills !== undefined ? { drills } : {}),
+    ...(preferences !== undefined ? { preferences } : {}),
   });
+
+  useEffect(() => {
+    onMergeRemoteDrillsRef.current = onMergeRemoteDrills;
+  }, [onMergeRemoteDrills]);
+
+  useEffect(() => {
+    onApplyRemotePreferencesRef.current = onApplyRemotePreferences;
+  }, [onApplyRemotePreferences]);
 
   // Repair active session ID if not in sessions list
   useEffect(() => {
@@ -102,14 +191,17 @@ export function useGameSessionSync(isOnline: boolean) {
   // Keep snapshot ref up to date
   useEffect(() => {
     sessionsRef.current = sessions;
+    activeSessionIdRef.current = activeSessionId;
     syncSnapshotRef.current = {
       sessions,
       activeSessionId,
       updatedAt: documentUpdatedAt,
+      ...(drills !== undefined ? { drills } : {}),
+      ...(preferences !== undefined ? { preferences } : {}),
     };
-  }, [sessions, activeSessionId, documentUpdatedAt]);
+  }, [sessions, activeSessionId, documentUpdatedAt, drills, preferences]);
 
-  // Track user edits
+  // Track user edits to sessions / active tab
   useEffect(() => {
     if (!hasTrackedInitialStateRef.current) {
       hasTrackedInitialStateRef.current = true;
@@ -126,20 +218,70 @@ export function useGameSessionSync(isOnline: boolean) {
       return;
     }
 
-    setDocumentUpdatedAt(Date.now());
+    lastRemoteAppliedAtRef.current = null;
+    setDocumentUpdatedAt((prev) => Math.max(Date.now(), prev + 1));
   }, [sessions, activeSessionId]);
+
+  // Track user edits to drills / preferences (ignoring remote-applied echoes)
+  useEffect(() => {
+    if (!hasTrackedInitialExtrasRef.current) {
+      hasTrackedInitialExtrasRef.current = true;
+      prevDrillsKeyRef.current = drillsKey;
+      prevPreferencesKeyRef.current = preferencesKey;
+      return;
+    }
+
+    const drillsChanged = drillsKey !== prevDrillsKeyRef.current;
+    const prefsChanged = preferencesKey !== prevPreferencesKeyRef.current;
+    prevDrillsKeyRef.current = drillsKey;
+    prevPreferencesKeyRef.current = preferencesKey;
+
+    if (!drillsChanged && !prefsChanged) {
+      return;
+    }
+
+    const isRemoteDrillsEcho =
+      drillsChanged &&
+      drillsKey !== undefined &&
+      drillsKey === lastRemoteDrillsKeyRef.current;
+    const isRemotePrefsEcho =
+      prefsChanged &&
+      preferencesKey !== undefined &&
+      preferencesKey === lastRemotePreferencesKeyRef.current;
+
+    if (isRemoteDrillsEcho) {
+      lastRemoteDrillsKeyRef.current = undefined;
+    }
+    if (isRemotePrefsEcho) {
+      lastRemotePreferencesKeyRef.current = undefined;
+    }
+
+    const hasLocalDrillsChange = drillsChanged && !isRemoteDrillsEcho;
+    const hasLocalPrefsChange = prefsChanged && !isRemotePrefsEcho;
+
+    if (hasLocalDrillsChange || hasLocalPrefsChange) {
+      lastRemoteAppliedAtRef.current = null;
+      setDocumentUpdatedAt((prev) => Math.max(Date.now(), prev + 1));
+    }
+  }, [drillsKey, preferencesKey]);
 
   // Initial non-trivial state tracking
   useEffect(() => {
     const trimmed = syncToken.trim();
     const previousTrimmed = previousSyncTokenRef.current;
+    const hasLocalExtras = Boolean(drills && drills.length > 0);
 
-    if (trimmed && !previousTrimmed && documentUpdatedAt === 0 && !isTrivialState(sessions, activeSessionId)) {
+    if (
+      trimmed &&
+      !previousTrimmed &&
+      documentUpdatedAt === 0 &&
+      (!isTrivialState(sessions, activeSessionId) || hasLocalExtras)
+    ) {
       setDocumentUpdatedAt(Date.now());
     }
 
     previousSyncTokenRef.current = trimmed;
-  }, [syncToken, sessions, activeSessionId, documentUpdatedAt]);
+  }, [syncToken, sessions, activeSessionId, documentUpdatedAt, drills]);
 
   const updateActiveSession = useCallback(
     (updater: (session: Session) => Session) => {
@@ -171,11 +313,22 @@ export function useGameSessionSync(isOnline: boolean) {
       : normalizedSessions[0].id;
 
     applyingRemoteStateRef.current = true;
+    lastRemoteAppliedAtRef.current = state.updatedAt;
     startTransition(() => {
       setSessions(normalizedSessions);
       setActiveSessionId(nextActiveSessionId);
       setDocumentUpdatedAt(state.updatedAt);
     });
+
+    if (state.drills !== undefined) {
+      lastRemoteDrillsKeyRef.current = JSON.stringify(state.drills);
+      onMergeRemoteDrillsRef.current?.(state.drills);
+    }
+
+    if (state.preferences !== undefined) {
+      lastRemotePreferencesKeyRef.current = JSON.stringify(state.preferences);
+      onApplyRemotePreferencesRef.current?.(state.preferences);
+    }
   }, []);
 
   const syncNow = useCallback(async () => {
@@ -263,7 +416,12 @@ export function useGameSessionSync(isOnline: boolean) {
   // Debounced sync after local edits
   useEffect(() => {
     const token = syncToken.trim();
-    if (!isOnline || token.length < MIN_TOKEN_LENGTH || documentUpdatedAt === 0) {
+    if (
+      !isOnline ||
+      token.length < MIN_TOKEN_LENGTH ||
+      documentUpdatedAt === 0 ||
+      documentUpdatedAt === lastRemoteAppliedAtRef.current
+    ) {
       return;
     }
 
@@ -278,6 +436,19 @@ export function useGameSessionSync(isOnline: boolean) {
     const newSession = createSession(`Game ${sessionsRef.current.length + 1}`);
     setSessions((prev) => [...prev, newSession]);
     setActiveSessionId(newSession.id);
+  }, []);
+
+  const loadParsedPgnGames = useCallback((games: ParsedPgnGame[]) => {
+    if (!Array.isArray(games) || games.length === 0) return;
+
+    const now = Date.now();
+    const created = games.map((game, index) => buildSessionFromParsedPgn(game, index, now));
+    const currentSessions = sessionsRef.current;
+    const currentActiveId = activeSessionIdRef.current || currentSessions[0]?.id || '';
+    const replaceTrivial = isTrivialState(currentSessions, currentActiveId);
+
+    setSessions((prev) => (replaceTrivial ? created : [...prev, ...created]));
+    setActiveSessionId(created[0].id);
   }, []);
 
   const handleCloseTab = useCallback(
@@ -386,6 +557,7 @@ export function useGameSessionSync(isOnline: boolean) {
     updateActiveSession,
     syncNow,
     handleAddTab,
+    loadParsedPgnGames,
     handleCloseTab,
     handleRenameTab,
     handleExportSessions,
