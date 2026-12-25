@@ -32,6 +32,18 @@ vi.mock('react-chessboard', () => ({
   },
 }));
 
+const mockGetCoachFeedback = vi.fn(
+  async (_payload: unknown, onChunk: (chunk: string) => void, _signal?: AbortSignal) => {
+    void _signal;
+    onChunk('Mocked coach insight.');
+  }
+);
+
+vi.mock('./ai', () => ({
+  getCoachFeedback: (payload: unknown, onChunk: (chunk: string) => void, signal?: AbortSignal) =>
+    mockGetCoachFeedback(payload, onChunk, signal),
+}));
+
 vi.mock('./engine', () => ({
   buildNullMoveFen: () => null,
   Engine: class MockEngine {
@@ -41,7 +53,27 @@ vi.mock('./engine', () => ({
       this.cb = cb;
       queueMicrotask(() => this.cb({ type: 'ready' }));
     }
-    evaluatePosition() {}
+    evaluatePosition(fen: string, _depth: number, searchId = 1) {
+      if (fen === START_FEN) {
+        queueMicrotask(() => {
+          this.cb({
+            type: 'eval',
+            searchId,
+            result: {
+              multipv: 1,
+              cp: 35,
+              depth: 12,
+              pv: ['e2e4', 'e7e5', 'g1f3'],
+            },
+          });
+          this.cb({
+            type: 'bestmove',
+            searchId,
+            data: 'e2e4',
+          });
+        });
+      }
+    }
     setStrength() {}
     stop() {}
     quit() {}
@@ -53,6 +85,7 @@ import App from './App';
 beforeEach(() => {
   localStorage.clear();
   latestBoardOptions = null;
+  mockGetCoachFeedback.mockClear();
 });
 
 afterEach(() => {
@@ -128,7 +161,7 @@ describe('App integration flows', () => {
   });
 
   it('runs interactive starter drill on the board with hints, verification, and clean exit', () => {
-    render(<App />);
+    const { container } = render(<App />);
 
     fireEvent.click(screen.getByRole('tab', { name: /Drills/i }));
     fireEvent.click(screen.getByRole('button', { name: /Start Due Drills/i }));
@@ -160,23 +193,84 @@ describe('App integration flows', () => {
     });
     expect(screen.getByText(/Solved!/i)).toBeDefined();
 
+    // Solved drill hides BoardControls Hint button and ignores H shortcut
+    expect(container.querySelector('.board-hint-btn')).toBeNull();
+    fireEvent.keyDown(window, { key: 'h' });
+    expect(screen.getByText(/Solved!/i)).toBeDefined();
+
     // Exit restores session board cleanly
     fireEvent.click(screen.getByRole('button', { name: /^Exit$/i }));
     expect(screen.getByTestId('mock-chessboard').getAttribute('data-fen')).toBe(START_FEN);
   });
 
-  it('enforces spoiler-free Play-vs-Computer mode and progressive hints', async () => {
+  it('enforces spoiler-free Play-vs-Computer mode, clears prior advice, hides follow-up, and supports hints', async () => {
     render(<App />);
+
+    // Enable AI Coach, wait for engine + follow-up UI, then ask a follow-up in analysis mode
+    fireEvent.click(screen.getByLabelText(/Enable AI Coach advice/i));
+    expect(await screen.findByLabelText(/Ask CarlZen a follow-up question/i)).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: /Best plan\?/i }));
+    expect(await screen.findByText(/Mocked coach insight\./i)).toBeDefined();
 
     fireEvent.click(screen.getByRole('button', { name: /Play White/i }));
 
-    // Threat toggle hidden, Hint button visible in BoardControls and CoachPanel
+    // Prior analysis advice cleared, follow-up & threat toggle hidden, progressive hints visible
+    expect(screen.queryByText(/Mocked coach insight\./i)).toBeNull();
+    expect(screen.queryByLabelText(/Ask CarlZen a follow-up question/i)).toBeNull();
     expect(screen.queryByRole('button', { name: /Toggle opponent threat/i })).toBeNull();
     expect(screen.getByRole('button', { name: /^Hint$/i })).toBeDefined();
     expect(await screen.findByText(/Need a hint\?/i)).toBeDefined();
 
     fireEvent.keyDown(window, { key: 'h' });
     expect(screen.getByRole('button', { name: /Idea/i }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('supports non-destructive PV preview, exits on board drop, plays real PV move, and clears on Add Tab', async () => {
+    render(<App />);
+
+    // Wait for MultiPV tokens from MockEngine (e4, e5, Nf3)
+    const tokenNf3 = await screen.findByRole('button', { name: /^Nf3$/i });
+    fireEvent.click(tokenNf3);
+
+    expect(screen.getByRole('region', { name: /Variation preview/i })).toBeDefined();
+    expect(screen.getByTestId('mock-chessboard').getAttribute('data-fen')).not.toBe(START_FEN);
+
+    // Dragging a piece while previewing exits PV preview cleanly without mutating game history
+    act(() => {
+      latestBoardOptions?.onPieceDrop?.({ sourceSquare: 'd7', targetSquare: 'd6' });
+    });
+    expect(screen.queryByRole('region', { name: /Variation preview/i })).toBeNull();
+    expect(screen.getByTestId('mock-chessboard').getAttribute('data-fen')).toBe(START_FEN);
+
+    // Re-enter preview, then click Play on the engine variation row -> applies real e2e4 move to session
+    fireEvent.click(await screen.findByRole('button', { name: /^Nf3$/i }));
+    expect(screen.getByRole('region', { name: /Variation preview/i })).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: /^Play e4$/i }));
+    expect(screen.queryByRole('region', { name: /Variation preview/i })).toBeNull();
+    expect(screen.getByTestId('mock-chessboard').getAttribute('data-fen')).toContain('4P3');
+
+    // Adding a new tab exits any active drill cleanly
+    fireEvent.click(screen.getByRole('tab', { name: /Drills/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Start Due Drills/i }));
+    expect(screen.getByTestId('mock-chessboard').getAttribute('data-fen')).toBe(STARTER_DRILLS[0].fen);
+    fireEvent.click(screen.getByTitle(/New Game/i));
+    expect(screen.getByTestId('mock-chessboard').getAttribute('data-fen')).toBe(START_FEN);
+  });
+
+  it('triggers Coach explanation when clicking Ask Coach Why from an active drill', async () => {
+    render(<App />);
+
+    fireEvent.click(screen.getByRole('tab', { name: /Drills/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Start Due Drills/i }));
+    mockGetCoachFeedback.mockClear();
+
+    fireEvent.click(screen.getByRole('button', { name: /Ask Coach Why/i }));
+
+    // Switches to Coach tab, opens drill FEN, and invokes getCoachFeedback after deferred timer
+    expect(screen.getByRole('tab', { name: /Coach/i }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByTestId('mock-chessboard').getAttribute('data-fen')).toBe(STARTER_DRILLS[0].fen);
+    expect(await screen.findByText(/Mocked coach insight\./i)).toBeDefined();
+    expect(mockGetCoachFeedback).toHaveBeenCalledTimes(1);
   });
 
   it('renders destination-square 9-tier grade badge accurately for both orientations and hides in Play mode', () => {

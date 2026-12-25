@@ -583,7 +583,17 @@ function App() {
     };
   }, [coach.requestCoachingAdvice, coach.abortCoaching]);
 
-  const { aiCoachEnabled, setAiCoachEnabled, coachAdvice, coachMessages, isCoaching } = coach;
+  const {
+    aiCoachEnabled,
+    setAiCoachEnabled,
+    coachAdvice,
+    coachMessages,
+    isCoaching,
+    fetchCoachingAdvice,
+    clearConversation,
+    askFollowUp,
+    requestHint,
+  } = coach;
 
   // Trigger deferred Ask Coach Why after switching board to a drill's FEN
   useEffect(() => {
@@ -594,10 +604,10 @@ function App() {
     }
     pendingDrillExplainRef.current = null;
     const timer = window.setTimeout(() => {
-      void coach.fetchCoachingAdvice(currentFen, pending.bestSan, pending.bestUci);
+      void fetchCoachingAdvice(currentFen, pending.bestSan, pending.bestUci);
     }, 30);
     return () => window.clearTimeout(timer);
-  }, [currentFen, coach]);
+  }, [currentFen, fetchCoachingAdvice]);
 
   // Derived board display state (Drill > PV Preview > Live Session)
   const displayedFen = activeDrillBoardData?.fen ?? previewData?.fen ?? currentFen;
@@ -685,6 +695,7 @@ function App() {
   const handleInterceptMove = useCallback(
     (uci: string): boolean => {
       if (previewData) {
+        setPvPreview(null);
         return true;
       }
       if (!drillSession) {
@@ -823,6 +834,9 @@ function App() {
     (mode: PlayMode) => {
       setPvPreview(null);
       setDrillSession(null);
+      if (mode !== 'analysis') {
+        clearConversation();
+      }
       setPlayMode(mode);
       if (mode === 'play-white') {
         updateActiveSession((session) => ({ ...session, orientation: 'white' }));
@@ -830,7 +844,7 @@ function App() {
         updateActiveSession((session) => ({ ...session, orientation: 'black' }));
       }
     },
-    [updateActiveSession]
+    [clearConversation, updateActiveSession]
   );
 
   const handleSelectSession = useCallback(
@@ -844,10 +858,71 @@ function App() {
     [setActiveSessionId, setSelectedSquare, setPendingPromotion]
   );
 
+  const handleAddSessionTab = useCallback(() => {
+    setPvPreview(null);
+    setDrillSession(null);
+    setSelectedSquare(null);
+    setPendingPromotion(null);
+    handleAddTab();
+  }, [handleAddTab, setSelectedSquare, setPendingPromotion]);
+
+  const handleCloseSessionTab = useCallback(
+    (id: string, e: React.MouseEvent) => {
+      setPvPreview(null);
+      setDrillSession(null);
+      setSelectedSquare(null);
+      setPendingPromotion(null);
+      handleCloseTab(id, e);
+    },
+    [handleCloseTab, setSelectedSquare, setPendingPromotion]
+  );
+
+  const handlePlayEngineMoveUCI = useCallback(
+    (uciMove: string) => {
+      if (!uciMove || uciMove.length < 4 || isDrillActive) return;
+      setPvPreview(null);
+      setSelectedSquare(null);
+      setPendingPromotion(null);
+      const baseFen = currentFen;
+      const gameCopy = new Chess(baseFen);
+      const from = uciMove.slice(0, 2);
+      const to = uciMove.slice(2, 4);
+      const rawPromo = uciMove[4]?.toLowerCase();
+      const promotion: 'q' | 'r' | 'b' | 'n' =
+        rawPromo === 'r' || rawPromo === 'b' || rawPromo === 'n' ? rawPromo : 'q';
+      try {
+        const move = gameCopy.move({ from, to, promotion });
+        if (!move) return;
+        updateActiveSession((session) => {
+          if (session.fen !== baseFen) return session;
+          return {
+            ...session,
+            fen: gameCopy.fen(),
+            undoStack: [...session.undoStack, { fen: baseFen, san: move.san }],
+            redoStack: [],
+            lastMove: { from: move.from, to: move.to },
+          };
+        });
+        handleMovePlayed({
+          san: move.san,
+          uci: `${move.from}${move.to}${move.promotion ?? ''}`,
+          captured: Boolean(move.captured),
+          isCheck: gameCopy.isCheck(),
+          isCastle: move.isKingsideCastle() || move.isQueensideCastle(),
+          isPromotion: Boolean(move.promotion),
+          isGameOver: gameCopy.isGameOver(),
+        });
+      } catch {
+        // ignore invalid UCI
+      }
+    },
+    [currentFen, isDrillActive, updateActiveSession, handleMovePlayed, setSelectedSquare, setPendingPromotion]
+  );
+
   const makeBestMove = useCallback(() => {
-    if (!bestMoveUCI || isDrillActive || previewData) return;
-    makeMoveUCI(bestMoveUCI);
-  }, [bestMoveUCI, isDrillActive, previewData, makeMoveUCI]);
+    if (!bestMoveUCI || isDrillActive) return;
+    handlePlayEngineMoveUCI(bestMoveUCI);
+  }, [bestMoveUCI, isDrillActive, handlePlayEngineMoveUCI]);
 
   const handlePlayBookMove = useCallback(
     (san: string) => {
@@ -1214,6 +1289,7 @@ function App() {
       setPvPreview(null);
       setSelectedSquare(null);
       setPendingPromotion(null);
+      clearConversation();
       setDrillSourceTab(source);
       setDrillSession({
         queue: drills,
@@ -1225,7 +1301,7 @@ function App() {
         recordedAttempt: false,
       });
     },
-    [setSelectedSquare, setPendingPromotion]
+    [clearConversation, setSelectedSquare, setPendingPromotion]
   );
 
   const handleStartRetryMistakes = useCallback(() => {
@@ -1333,6 +1409,7 @@ function App() {
   const handlePlayModeHint = useCallback(
     (requestedTier?: 1 | 2 | 3) => {
       if (isDrillActive && activeDrill) {
+        if (drillSession?.status === 'solved') return;
         const nextTier =
           requestedTier ?? (Math.min(3, (drillSession?.hintTier ?? 0) + 1) as 1 | 2 | 3);
         setDrillSession((prev) => (prev ? { ...prev, hintTier: nextTier } : null));
@@ -1342,9 +1419,9 @@ function App() {
       const currentTier = playHintState.fen === currentFen ? playHintState.tier : 0;
       const nextTier = requestedTier ?? (Math.min(3, currentTier + 1) as 1 | 2 | 3);
       setPlayHintState({ fen: currentFen, tier: nextTier });
-      coach.requestHint(nextTier);
+      requestHint(nextTier);
     },
-    [isDrillActive, activeDrill, drillSession?.hintTier, playMode, playHintState, currentFen, coach]
+    [isDrillActive, activeDrill, drillSession?.hintTier, drillSession?.status, playMode, playHintState, currentFen, requestHint]
   );
 
   // Annotated PGN export
@@ -1567,7 +1644,7 @@ function App() {
           if (!hideEngineSpoilers && bestMoveSAN) {
             event.preventDefault();
             setSidebarTab('coach');
-            void coach.fetchCoachingAdvice(currentFen, bestMoveSAN, bestMoveUCI || undefined);
+            void fetchCoachingAdvice(currentFen, bestMoveSAN, bestMoveUCI || undefined);
           }
         }
       }
@@ -1598,7 +1675,7 @@ function App() {
     bestMoveSAN,
     bestMoveUCI,
     currentFen,
-    coach,
+    fetchCoachingAdvice,
     setPendingPromotion,
     setSelectedSquare,
   ]);
@@ -1855,7 +1932,7 @@ function App() {
           makeBestMove,
           isAiSummaryEnabled: aiCoachEnabled,
           engineLines: enrichedEngineLines,
-          onPlayMoveUCI: makeMoveUCI,
+          onPlayMoveUCI: handlePlayEngineMoveUCI,
           coachLevel: preferences.coachLevel,
           onCoachLevelChange: (coachLevel) => setPreferences((prev) => ({ ...prev, coachLevel })),
           coachStyle: preferences.coachStyle,
@@ -1864,7 +1941,7 @@ function App() {
           threatSan: !hideEngineSpoilers && preferences.showThreat ? threatSan : null,
           onHighlightSquares: (squares) => setConceptHighlightState({ fen: currentFen, squares }),
           coachMessages,
-          onAskFollowUp: coach.askFollowUp,
+          onAskFollowUp: !hideEngineSpoilers ? askFollowUp : undefined,
           onPreviewVariation: handlePreviewVariation,
           activePreview: activePvPreview
             ? { lineIndex: activePvPreview.lineIndex, plyIndex: activePvPreview.plyIndex }
@@ -1905,8 +1982,8 @@ function App() {
           sessions={sessions}
           activeId={activeSessionId}
           onSelect={handleSelectSession}
-          onAdd={handleAddTab}
-          onClose={handleCloseTab}
+          onAdd={handleAddSessionTab}
+          onClose={handleCloseSessionTab}
           onRename={handleRenameTab}
         />
 
@@ -1930,7 +2007,7 @@ function App() {
           showThreat={preferences.showThreat}
           onToggleThreat={!hideEngineSpoilers ? toggleThreat : undefined}
           threatSan={!hideEngineSpoilers ? threatSan : null}
-          showHintButton={playMode !== 'analysis' || isDrillActive}
+          showHintButton={playMode !== 'analysis' || (isDrillActive && drillSession?.status !== 'solved')}
           onRequestHint={() => handlePlayModeHint()}
           hintLabel={boardHintLabel}
         />
