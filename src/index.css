@@ -11,9 +11,41 @@
   --danger: #f09a9a;
   --radius: 14px;
   --radius-sm: 10px;
-  --board-light: #eceed4;
+  --board-light: #ebecd0;
   --board-dark: #779556;
+
+  /* 9-tier move grade palette */
+  --grade-book: #a67c52;
+  --grade-brilliant: #14b8a6;
+  --grade-great: #3b82f6;
+  --grade-best: #22c55e;
+  --grade-good: #4ade80;
+  --grade-inaccuracy: #eab308;
+  --grade-mistake: #f97316;
+  --grade-blunder: #ef4444;
+  --grade-missed-win: #f43f5e;
+
   color-scheme: dark;
+}
+
+[data-board-theme='sage'] {
+  --board-light: #ebecd0;
+  --board-dark: #779556;
+}
+
+[data-board-theme='walnut'] {
+  --board-light: #f0d9b5;
+  --board-dark: #b58863;
+}
+
+[data-board-theme='slate'] {
+  --board-light: #dee3e6;
+  --board-dark: #8ca2ad;
+}
+
+[data-board-theme='ocean'] {
+  --board-light: #d8e6ef;
+  --board-dark: #5280a0;
 }
 
 * {
@@ -34,7 +66,7 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* A flat card: used by the sidebar and the settings sheet. */
+/* A flat card: used by the sidebar, settings sheet, and shortcuts modal. */
 .glass-panel {
   background: var(--surface);
   border: 1px solid var(--panel-border);
@@ -49,10 +81,20 @@ body {
   border-radius: var(--radius-sm);
   font-size: 14px;
   font-weight: 600;
+  font-family: inherit;
   cursor: pointer;
-  transition: background-color 0.15s ease;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition: background-color 0.15s ease, opacity 0.15s ease;
 }
 
-.btn-primary:hover {
+.btn-primary:hover:not(:disabled) {
   background-color: var(--accent-hover);
+}
+
+.btn-primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
