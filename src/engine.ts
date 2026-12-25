@@ -1,3 +1,5 @@
+import { Chess } from 'chess.js';
+
 export interface EvalResult {
   depth?: number; // current search depth reported by Stockfish
   cp?: number; // centipawns (absolute, from white's perspective)
@@ -25,16 +27,57 @@ export function parseEloOption(line: string): EloRange | null {
   return min && max ? { min: Number(min[1]), max: Number(max[1]) } : null;
 }
 
+/**
+ * Builds a legal null-move FEN by flipping the side to move and clearing the en-passant square.
+ * Returns `null` if `fen` is invalid, the game is over, the side to move is currently in check,
+ * or the flipped position is not a legal playable chess position.
+ */
+export function buildNullMoveFen(fen: string): string | null {
+  if (typeof fen !== 'string' || !fen.trim()) return null;
+
+  let chess: Chess;
+  try {
+    chess = new Chess(fen);
+  } catch {
+    return null;
+  }
+
+  if (chess.isGameOver() || chess.inCheck()) {
+    return null;
+  }
+
+  const parts = chess.fen().split(' ');
+  if (parts.length !== 6) {
+    return null;
+  }
+
+  parts[1] = parts[1] === 'w' ? 'b' : 'w';
+  parts[3] = '-';
+
+  const candidate = parts.join(' ');
+  try {
+    const flipped = new Chess(candidate);
+    if (flipped.isGameOver()) {
+      return null;
+    }
+    return flipped.fen();
+  } catch {
+    return null;
+  }
+}
+
 /** A search that prints nothing for this long is considered hung. */
 const SILENCE_MS = 30000;
 /** After `stop`, the engine must answer with `bestmove` within this time. */
 const STOP_GRACE_MS = 5000;
 const MAX_RESTARTS = 8;
+const DEFAULT_MULTI_PV = 3;
 
 interface SearchRequest {
   fen: string;
   depth: number;
   searchId: number;
+  multiPv: number;
 }
 
 export class Engine {
@@ -42,8 +85,10 @@ export class Engine {
   private onMessage: (msg: EngineMessage) => void;
   private isReady = false;
   private isSearching = false;
+  private isStopping = false;
   private pendingGo: SearchRequest | null = null;
   private currentFen = '';
+  private currentMultiPv: number | null = null;
   private activeSearchId = 0;
   private nextSearchId = 1;
   /** The request that was running (or queued) last, re-issued after a restart if it never finished. */
@@ -69,10 +114,26 @@ export class Engine {
   private spawn() {
     if (this.disposed) return;
     this.isReady = false;
+    this.isStopping = false;
+    this.currentMultiPv = null;
     this.stockfish = new Worker(this.workerUrl);
     this.stockfish.onmessage = (event) => this.handleLine(event.data);
     this.stockfish.onerror = () => this.restart();
     this.stockfish.postMessage('uci');
+  }
+
+  private startSearch(request: SearchRequest) {
+    if (this.currentMultiPv !== request.multiPv) {
+      this.stockfish.postMessage(`setoption name MultiPV value ${request.multiPv}`);
+      this.currentMultiPv = request.multiPv;
+    }
+    this.isSearching = true;
+    this.isStopping = false;
+    this.currentFen = request.fen;
+    this.activeSearchId = request.searchId;
+    this.arm(SILENCE_MS);
+    this.stockfish.postMessage(`position fen ${request.fen}`);
+    this.stockfish.postMessage(`go depth ${request.depth}`);
   }
 
   private handleLine(line: unknown) {
@@ -87,7 +148,8 @@ export class Engine {
     }
 
     if (line === 'uciok') {
-      this.stockfish.postMessage('setoption name MultiPV value 3');
+      this.currentMultiPv = DEFAULT_MULTI_PV;
+      this.stockfish.postMessage(`setoption name MultiPV value ${DEFAULT_MULTI_PV}`);
       this.applyStrength();
       this.isReady = true;
       const restarted = this.restarts > 0;
@@ -96,12 +158,14 @@ export class Engine {
         this.onMessage({ type: 'restarted' });
         // carry on with the search that was lost
         if (this.lastRequest && !this.lastRequestDone) {
-          const { fen, depth, searchId } = this.lastRequest;
-          this.evaluatePosition(fen, depth, searchId);
+          const { fen, depth, searchId, multiPv } = this.lastRequest;
+          this.evaluatePosition(fen, depth, searchId, multiPv);
         }
       }
     } else if (line.startsWith('bestmove')) {
+      const wasStopping = this.isStopping;
       this.isSearching = false;
+      this.isStopping = false;
       clearTimeout(this.watchdog);
       this.restarts = 0;
       const match = line.match(/^bestmove\s+([a-h][1-8][a-h][1-8][qrbn]?)/);
@@ -109,16 +173,16 @@ export class Engine {
       if (this.pendingGo) {
         const next = this.pendingGo;
         this.pendingGo = null;
-        this.evaluatePosition(next.fen, next.depth, next.searchId);
+        this.startSearch(next);
       } else {
         this.lastRequestDone = true;
-        if (match) {
+        if (!wasStopping && match) {
           this.onMessage({ type: 'bestmove', data: match[1], searchId: this.activeSearchId });
         }
       }
     } else if (line.startsWith('info depth')) {
-      // If we have a pending go, we are technically stopping, so we can ignore stale evals
-      if (this.pendingGo) return;
+      // If we are stopping or have a pending go, ignore stale evals
+      if (this.pendingGo || this.isStopping) return;
 
       const depthMatch = line.match(/info depth (\d+)/);
       const scoreMatch = line.match(/score (cp|mate) (-?\d+)/);
@@ -157,7 +221,9 @@ export class Engine {
     this.stockfish.onerror = null;
     this.stockfish.terminate();
     this.isSearching = false;
+    this.isStopping = false;
     this.pendingGo = null;
+    this.currentMultiPv = null;
     if (this.restarts >= MAX_RESTARTS) {
       this.isReady = false;
       this.lastRequestDone = true;
@@ -186,26 +252,40 @@ export class Engine {
     if (!this.disposed && this.isReady) this.applyStrength();
   }
 
-  public evaluatePosition(fen: string, depth: number = 18, searchId?: number) {
+  public evaluatePosition(
+    fen: string,
+    depth: number = 18,
+    searchId?: number,
+    multiPv: number = DEFAULT_MULTI_PV
+  ) {
     if (this.disposed || !this.isReady) return;
 
     const resolvedSearchId = searchId ?? this.nextSearchId++;
-    this.lastRequest = { fen, depth, searchId: resolvedSearchId };
+    if (resolvedSearchId >= this.nextSearchId) {
+      this.nextSearchId = resolvedSearchId + 1;
+    }
+    const resolvedMultiPv =
+      Number.isFinite(multiPv) && multiPv >= 1 ? Math.floor(multiPv) : DEFAULT_MULTI_PV;
+    const request: SearchRequest = {
+      fen,
+      depth,
+      searchId: resolvedSearchId,
+      multiPv: resolvedMultiPv,
+    };
+    this.lastRequest = request;
     this.lastRequestDone = false;
 
     if (this.isSearching) {
-      this.pendingGo = { fen, depth, searchId: resolvedSearchId };
-      this.stockfish.postMessage('stop');
+      this.pendingGo = request;
+      if (!this.isStopping) {
+        this.isStopping = true;
+        this.stockfish.postMessage('stop');
+      }
       this.arm(STOP_GRACE_MS);
       return resolvedSearchId;
     }
 
-    this.isSearching = true;
-    this.currentFen = fen;
-    this.activeSearchId = resolvedSearchId;
-    this.arm(SILENCE_MS);
-    this.stockfish.postMessage(`position fen ${fen}`);
-    this.stockfish.postMessage(`go depth ${depth}`);
+    this.startSearch(request);
     return resolvedSearchId;
   }
 
@@ -214,7 +294,11 @@ export class Engine {
     if (this.isSearching) {
       this.pendingGo = null; // Drop any queued evaluation
       this.lastRequestDone = true;
-      this.stockfish.postMessage('stop');
+      if (!this.isStopping) {
+        this.isStopping = true;
+        this.stockfish.postMessage('stop');
+      }
+      this.arm(STOP_GRACE_MS);
     }
   }
 
@@ -222,7 +306,9 @@ export class Engine {
     this.disposed = true;
     this.isReady = false;
     this.isSearching = false;
+    this.isStopping = false;
     this.pendingGo = null;
+    this.currentMultiPv = null;
     this.lastRequestDone = true;
     clearTimeout(this.watchdog);
     this.stockfish.onmessage = null;
