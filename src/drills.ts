@@ -443,7 +443,7 @@ export const STARTER_DRILLS: readonly DrillItem[] = [
   },
   {
     id: 'starter-pin-1',
-    fen: 'r3k2r/ppp2ppp/4q3/8/8/8/PPP2PPP/3R1K2 w kq - 0 1',
+    fen: '4k2r/ppp2ppp/4q3/8/8/8/PPP2PPP/3R1QK1 w - - 0 1',
     bestUci: 'd1e1',
     bestSan: 'Re1',
     motifs: ['pin'],

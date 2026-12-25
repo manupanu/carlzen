@@ -385,7 +385,11 @@ function detectDiscoveredAttack(
       const sq = coordsToSquare(f, r)!;
       const occ = afterChess.get(sq);
       if (occ) {
-        if (occ.color === enemy && occ.type !== 'p') {
+        if (
+          occ.color === enemy &&
+          occ.type !== 'p' &&
+          afterChess.attackers(sq, moverColor).includes(piece.square)
+        ) {
           const isCheck = occ.type === 'k';
           const isValuable =
             isCheck ||

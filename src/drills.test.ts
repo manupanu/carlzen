@@ -39,6 +39,13 @@ describe('STARTER_DRILLS verification', () => {
     expect(coveredMotifs.has('skewer')).toBe(true);
     expect(coveredMotifs.has('discovered_attack')).toBe(true);
     expect(coveredMotifs.has('sacrifice')).toBe(true);
+
+    // Ensure starter-pin-1 does not let Black castle out of the pin
+    const pinDrill = STARTER_DRILLS.find((d) => d.id === 'starter-pin-1')!;
+    const afterPin = new Chess(pinDrill.fen);
+    afterPin.move(pinDrill.bestUci);
+    expect(afterPin.moves()).not.toContain('O-O');
+    expect(afterPin.moves()).not.toContain('O-O-O');
   });
 });
 

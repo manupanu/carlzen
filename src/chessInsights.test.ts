@@ -105,6 +105,15 @@ describe('analyzePositionInsights', () => {
     expect(disc?.squares).toEqual(['d1', 'd3', 'h7', 'd8']);
   });
 
+  it('does not falsely report discovered_attack when the piece moves along the same ray', () => {
+    const fen = '4k3/8/8/8/4R3/8/8/4Q1K1 w - - 0 1';
+    const retreatInsights = analyzePositionInsights(fen, 'e4e2');
+    expect(retreatInsights.motifs.some((m) => m.id === 'discovered_attack')).toBe(false);
+
+    const advanceInsights = analyzePositionInsights(fen, 'e4e6');
+    expect(advanceInsights.motifs.some((m) => m.id === 'discovered_attack')).toBe(false);
+  });
+
   it('detects tactical sacrifices via bestMoveUci', () => {
     const fen = '5r1k/6pp/7N/3Q4/8/8/5PPP/6K1 w - - 0 1';
     const insights = analyzePositionInsights(fen, 'd5g8');
