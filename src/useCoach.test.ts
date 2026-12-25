@@ -316,4 +316,85 @@ describe('useCoach', () => {
     expect(getCoachFeedback).not.toHaveBeenCalled();
     expect(noEngineHook.current.coachAdvice).toMatch(/waiting for stockfish/i);
   });
+
+  it('clears coachAdvice on fen change, clears stale coachAdvice while follow-up streams, and handles disable/immediate-hint cleanly', async () => {
+    let resolveFollowUp!: () => void;
+    let sendFollowUpChunk!: (text: string) => void;
+
+    vi.mocked(getCoachFeedback)
+      .mockImplementationOnce(async (_payload, onChunk) => {
+        onChunk('Initial advice for start position.');
+      })
+      .mockImplementationOnce(async (_payload, onChunk) => {
+        sendFollowUpChunk = onChunk;
+        await new Promise<void>((resolve) => {
+          resolveFollowUp = resolve;
+        });
+      });
+
+    const { result, rerender } = renderHook((props: UseCoachProps) => useCoach(props), {
+      initialProps: makeBaseProps(),
+    });
+
+    await act(async () => {
+      await result.current.fetchCoachingAdvice(START_FEN, 'e4', 'e2e4');
+    });
+    expect(result.current.coachAdvice).toBe('Initial advice for start position.');
+    expect(result.current.coachMessages).toHaveLength(1);
+
+    // 1. Starting a follow-up clears stale coachAdvice immediately before chunk 1 arrives
+    act(() => {
+      result.current.askFollowUp('What about d4?');
+    });
+    expect(result.current.isCoaching).toBe(true);
+    expect(result.current.coachAdvice).toBe('');
+
+    await act(async () => {
+      sendFollowUpChunk('d4 is also solid.');
+      resolveFollowUp();
+      await Promise.resolve();
+    });
+    expect(result.current.coachAdvice).toBe('d4 is also solid.');
+    expect(result.current.isCoaching).toBe(false);
+
+    // 2. Changing fen clears BOTH coachAdvice and coachMessages immediately
+    await act(async () => {
+      rerender(makeBaseProps({ fen: AFTER_E4_FEN }));
+    });
+    expect(result.current.coachAdvice).toBe('');
+    expect(result.current.coachMessages).toEqual([]);
+
+    // 3. Disabling aiCoachEnabled (true -> false) clears both coachAdvice and coachMessages
+    vi.mocked(getCoachFeedback).mockImplementationOnce(async (_payload, onChunk) => {
+      onChunk('Play e5 to contest the center.');
+    });
+    await act(async () => {
+      await result.current.fetchCoachingAdvice(AFTER_E4_FEN, 'e5', 'e7e5');
+    });
+    expect(result.current.coachMessages).toHaveLength(1);
+    expect(result.current.coachAdvice).toBe('Play e5 to contest the center.');
+
+    act(() => {
+      result.current.setAiCoachEnabled(false);
+    });
+    act(() => {
+      vi.advanceTimersByTime(10);
+    });
+    expect(result.current.coachAdvice).toBe('');
+    expect(result.current.coachMessages).toEqual([]);
+
+    // 4. On fresh mount with aiCoachEnabled=false, immediate requestHint is NOT wiped by mount effect
+    localStorage.setItem('carlzen_ai_coach', 'false');
+    vi.mocked(getCoachFeedback).mockImplementationOnce(async (_payload, onChunk) => {
+      onChunk('Focus on central control.');
+    });
+    const { result: disabledMount } = renderHook(() => useCoach(makeBaseProps()));
+    await act(async () => {
+      disabledMount.current.requestHint(1);
+      vi.advanceTimersByTime(20);
+      await Promise.resolve();
+    });
+    expect(disabledMount.current.coachAdvice).toBe('Focus on central control.');
+    expect(disabledMount.current.coachMessages).toHaveLength(1);
+  });
 });

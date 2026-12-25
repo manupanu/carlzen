@@ -99,13 +99,17 @@ export function useCoach({
     const saved = localStorage.getItem(AI_COACH_KEY);
     return saved !== null ? saved === 'true' : false;
   });
-  const [coachAdvice, setCoachAdvice] = useState('');
+  const [adviceState, setAdviceState] = useState<{ fen: string; text: string }>({
+    fen,
+    text: '',
+  });
   const [isCoaching, setIsCoaching] = useState(false);
   const [conversationState, setConversationState] = useState<{
     fen: string;
     messages: CoachChatMessage[];
   }>({ fen, messages: [] });
 
+  const coachAdvice = adviceState.fen === fen ? adviceState.text : '';
   const coachMessages = conversationState.fen === fen ? conversationState.messages : [];
 
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -115,6 +119,7 @@ export function useCoach({
   const messageIdCounterRef = useRef(0);
   const lastBestMoveRef = useRef<{ fen: string; move: string; moveUci?: string } | null>(null);
   const conversationStateRef = useRef(conversationState);
+  const wasEnabledRef = useRef(aiCoachEnabled);
 
   const aiCoachEnabledRef = useRef(aiCoachEnabled);
   const engineDepthRef = useRef(engineDepth);
@@ -201,12 +206,13 @@ export function useCoach({
     playedReviewRef.current = playedReview;
   }, [playedReview]);
 
-  // Reset stored conversation cleanly when the board position changes
+  // Reset stored conversation and advice cleanly when the board position changes
   useEffect(() => {
     let cancelled = false;
     queueMicrotask(() => {
       if (cancelled) return;
       setConversationState((prev) => (prev.fen === fen ? prev : { fen, messages: [] }));
+      setAdviceState((prev) => (prev.fen === fen ? prev : { fen, text: '' }));
     });
     return () => {
       cancelled = true;
@@ -215,13 +221,24 @@ export function useCoach({
 
   useEffect(() => {
     localStorage.setItem(AI_COACH_KEY, String(aiCoachEnabled));
-    if (!aiCoachEnabled) {
+    const wasEnabled = wasEnabledRef.current;
+    wasEnabledRef.current = aiCoachEnabled;
+
+    if (wasEnabled && !aiCoachEnabled) {
       clearTimeout(coachTimerRef.current);
       abortControllerRef.current?.abort();
-      coachRequestIdRef.current += 1;
+      const disabledReqId = coachRequestIdRef.current + 1;
+      coachRequestIdRef.current = disabledReqId;
       coachPositionKeyRef.current = '';
       const timer = setTimeout(() => {
-        setCoachAdvice('');
+        if (coachRequestIdRef.current !== disabledReqId) {
+          return;
+        }
+        const currentFen = fenRef.current;
+        setAdviceState({ fen: currentFen, text: '' });
+        const cleared = { fen: currentFen, messages: [] };
+        conversationStateRef.current = cleared;
+        setConversationState(cleared);
         setIsCoaching(false);
       }, 0);
       return () => clearTimeout(timer);
@@ -233,6 +250,15 @@ export function useCoach({
       clearTimeout(coachTimerRef.current);
       abortControllerRef.current?.abort();
     };
+  }, []);
+
+  const setCoachAdvice = useCallback((value: string | ((prev: string) => string)) => {
+    setAdviceState((prev) => {
+      const currentFen = fenRef.current;
+      const base = prev.fen === currentFen ? prev.text : '';
+      const nextText = typeof value === 'function' ? value(base) : value;
+      return { fen: currentFen, text: nextText };
+    });
   }, []);
 
   const nextMessageId = useCallback((prefix: string) => {
@@ -368,6 +394,7 @@ export function useCoach({
       abortControllerRef.current = new AbortController();
       const requestId = coachRequestIdRef.current + 1;
       coachRequestIdRef.current = requestId;
+      setAdviceState({ fen: targetFen, text: '' });
       setIsCoaching(true);
 
       if (!isOnlineRef.current) {
@@ -376,7 +403,7 @@ export function useCoach({
         }
         const offlineMsg =
           'AI Coach is unavailable offline. Please rely on local Stockfish evaluation.';
-        setCoachAdvice(offlineMsg);
+        setAdviceState({ fen: targetFen, text: offlineMsg });
         const offlineId = nextMessageId('assistant');
         upsertAssistantMessage(targetFen, offlineId, offlineMsg, mode, replaceConversation);
         setIsCoaching(false);
@@ -403,12 +430,15 @@ export function useCoach({
 
             if (!receivedChunk) {
               receivedChunk = true;
-              setCoachAdvice(chunk);
+              setAdviceState({ fen: targetFen, text: chunk });
               upsertAssistantMessage(targetFen, assistantId, chunk, mode, replaceConversation);
               return;
             }
 
-            setCoachAdvice((prev) => prev + chunk);
+            setAdviceState((prev) => ({
+              fen: targetFen,
+              text: (prev.fen === targetFen ? prev.text : '') + chunk,
+            }));
             upsertAssistantMessage(targetFen, assistantId, chunk, mode, false);
           },
           abortControllerRef.current.signal
@@ -431,7 +461,7 @@ export function useCoach({
           coachPositionKeyRef.current = '';
         }
         const errorText = `Unable to generate coach summary: ${message}`;
-        setCoachAdvice(errorText);
+        setAdviceState({ fen: targetFen, text: errorText });
         upsertAssistantMessage(targetFen, assistantId, errorText, mode, replaceConversation);
       } finally {
         if (coachRequestIdRef.current === requestId) {
@@ -523,7 +553,7 @@ export function useCoach({
       if (!move) {
         const waitingMsg =
           'Waiting for Stockfish to finish analyzing this position before answering.';
-        setCoachAdvice(waitingMsg);
+        setAdviceState({ fen: targetFen, text: waitingMsg });
         upsertAssistantMessage(targetFen, nextMessageId('assistant'), waitingMsg, 'followup', false);
         return;
       }
@@ -557,7 +587,7 @@ export function useCoach({
       if (!move) {
         const waitingMsg =
           'Waiting for Stockfish to finish analyzing this position before giving a hint.';
-        setCoachAdvice(waitingMsg);
+        setAdviceState({ fen: targetFen, text: waitingMsg });
         upsertAssistantMessage(targetFen, nextMessageId('assistant'), waitingMsg, 'hint', false);
         return;
       }
@@ -586,8 +616,9 @@ export function useCoach({
 
   const clearConversation = useCallback(() => {
     abortCoaching();
-    setCoachAdvice('');
-    const cleared = { fen: fenRef.current, messages: [] };
+    const currentFen = fenRef.current;
+    setAdviceState({ fen: currentFen, text: '' });
+    const cleared = { fen: currentFen, messages: [] };
     conversationStateRef.current = cleared;
     setConversationState(cleared);
   }, [abortCoaching]);
