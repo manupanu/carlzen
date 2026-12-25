@@ -43,7 +43,16 @@ export function winShareLost(prevFen: string, before: WhiteScore, after: WhiteSc
   return Math.max(0, moverIsWhite ? b - a : a - b);
 }
 
-export type Grade = 'best' | 'good' | 'inaccuracy' | 'mistake' | 'blunder';
+export type Grade =
+  | 'book'
+  | 'brilliant'
+  | 'great'
+  | 'best'
+  | 'good'
+  | 'inaccuracy'
+  | 'mistake'
+  | 'blunder'
+  | 'missed_win';
 
 export function grade(lost: number, playedBest: boolean): Grade {
   if (playedBest || lost < 0.02) return 'best';
@@ -54,11 +63,15 @@ export function grade(lost: number, playedBest: boolean): Grade {
 }
 
 export const GRADE_TEXT: Record<Grade, string> = {
+  book: 'Book',
+  brilliant: 'Brilliant',
+  great: 'Great',
   best: 'Best',
   good: 'Good',
   inaccuracy: 'Inaccuracy',
   mistake: 'Mistake',
   blunder: 'Blunder',
+  missed_win: 'Missed Win',
 };
 
 /** What was found out about a move that was played: how good it was and what was better. */
@@ -68,9 +81,24 @@ export interface MoveReview {
   lostPct: number;
   /** The move the engine preferred, in SAN (only worth showing when the played move was not best). */
   bestSan?: string;
+  /** Grounded tactical/positional motif IDs associated with this move (max 4, omitted when empty). */
+  motifs?: string[];
 }
 
-const GRADES: Grade[] = ['best', 'good', 'inaccuracy', 'mistake', 'blunder'];
+const GRADES: readonly Grade[] = [
+  'book',
+  'brilliant',
+  'great',
+  'best',
+  'good',
+  'inaccuracy',
+  'mistake',
+  'blunder',
+  'missed_win',
+];
+
+const MAX_MOTIFS = 4;
+const MAX_MOTIF_LEN = 24;
 
 /** Accepts only well-formed reviews (they come back from storage and from the sync server). */
 export function sanitizeReview(value: unknown): MoveReview | undefined {
@@ -84,24 +112,45 @@ export function sanitizeReview(value: unknown): MoveReview | undefined {
     const trimmed = v.bestSan.trim();
     if (trimmed.length > 0 && trimmed.length <= 12) review.bestSan = trimmed;
   }
+  if (Array.isArray(v.motifs)) {
+    const cleaned: string[] = [];
+    for (const item of v.motifs) {
+      if (typeof item !== 'string') continue;
+      const trimmed = item.trim();
+      if (trimmed.length === 0 || trimmed.length > MAX_MOTIF_LEN) continue;
+      if (!cleaned.includes(trimmed)) {
+        cleaned.push(trimmed);
+        if (cleaned.length >= MAX_MOTIFS) break;
+      }
+    }
+    if (cleaned.length > 0) review.motifs = cleaned;
+  }
   return review;
 }
 
 /** One line for the Live panel, e.g. `Mistake: Nf3 (−15% win chance), best was Nc3`. */
 export function describeReview(san: string, review: MoveReview): string {
   let text = `${GRADE_TEXT[review.grade]}: ${san}`;
-  if (review.grade === 'inaccuracy' || review.grade === 'mistake' || review.grade === 'blunder') {
+  if (
+    review.grade === 'inaccuracy' ||
+    review.grade === 'mistake' ||
+    review.grade === 'blunder' ||
+    review.grade === 'missed_win'
+  ) {
     text += ` (−${review.lostPct}% win chance)`;
     if (review.bestSan) text += `, best was ${review.bestSan}`;
   }
   return text;
 }
 
-/** Chess annotation symbol for the move history; good moves get none. */
+/** Chess annotation symbol for the move history; book/best/good moves get none. */
 export function gradeSymbol(grade: Grade): string {
+  if (grade === 'brilliant') return '!!';
+  if (grade === 'great') return '!';
   if (grade === 'inaccuracy') return '?!';
   if (grade === 'mistake') return '?';
   if (grade === 'blunder') return '??';
+  if (grade === 'missed_win') return '✕';
   return '';
 }
 
@@ -115,7 +164,17 @@ export interface ReviewSummary {
 
 /** Totals over the reviewed moves of a game, or null when none has been reviewed. */
 export function summarizeReviews(reviews: (MoveReview | undefined)[]): ReviewSummary | null {
-  const counts: Record<Grade, number> = { best: 0, good: 0, inaccuracy: 0, mistake: 0, blunder: 0 };
+  const counts: Record<Grade, number> = {
+    book: 0,
+    brilliant: 0,
+    great: 0,
+    best: 0,
+    good: 0,
+    inaccuracy: 0,
+    mistake: 0,
+    blunder: 0,
+    missed_win: 0,
+  };
   let moves = 0;
   let lost = 0;
   for (const review of reviews) {

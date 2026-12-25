@@ -1,5 +1,11 @@
+import { Chess } from 'chess.js';
 import { describe, expect, it } from 'vitest';
-import { identifyOpening } from './openings';
+import {
+  OPENINGS_BY_MOVES,
+  getBookDepth,
+  getOpeningContinuations,
+  identifyOpening,
+} from './openings';
 
 describe('identifyOpening', () => {
   it('identifies 1. e4 as King\'s Pawn Game', () => {
@@ -54,5 +60,49 @@ describe('identifyOpening', () => {
   it('returns null for starting position without moves or unrecognized position', () => {
     expect(identifyOpening([])).toBeNull();
     expect(identifyOpening(['a4', 'h5', 'h4', 'a5'])).toBeNull();
+  });
+});
+
+describe('OPENINGS_BY_MOVES integrity', () => {
+  it('ensures every single opening move sequence is 100% legal in chess.js', () => {
+    for (const [sequence, opening] of Object.entries(OPENINGS_BY_MOVES)) {
+      const chess = new Chess();
+      const moves = sequence.split(' ');
+      for (const san of moves) {
+        const result = chess.move(san);
+        expect(result, `Illegal move "${san}" in "${sequence}" (${opening.name})`).toBeTruthy();
+      }
+    }
+  });
+});
+
+describe('getBookDepth & getOpeningContinuations', () => {
+  it('measures exact book depth including intermediate prefixes of deeper lines', () => {
+    expect(getBookDepth([])).toBe(0);
+    expect(getBookDepth(['a4', 'h5'])).toBe(0);
+    expect(getBookDepth(['e4', 'c5', 'Nf3', 'd6', 'd4', 'cxd4', 'h3'])).toBe(6);
+    expect(
+      getBookDepth(['e4', 'c5', 'Nf3', 'd6', 'd4', 'cxd4', 'Nxd4', 'Nf6', 'Nc3', 'a6', 'Be3', 'e5'])
+    ).toBe(12);
+  });
+
+  it('lists known book continuations for starting and deeper prefixes', () => {
+    const firstMoves = getOpeningContinuations([]);
+    expect(firstMoves.some((c) => c.san === 'e4' && c.eco === 'B00')).toBe(true);
+    expect(firstMoves.some((c) => c.san === 'd4' && c.eco === 'A40')).toBe(true);
+
+    const afterItalian = getOpeningContinuations(['e4', 'e5', 'Nf3', 'Nc6', 'Bc4']);
+    const sans = afterItalian.map((c) => c.san);
+    expect(sans).toContain('Bc5');
+    expect(sans).toContain('Nf6');
+    expect(sans).toContain('Be7');
+
+    // Intermediate move on a deeper line
+    const afterSicilianD6 = getOpeningContinuations(['e4', 'c5', 'Nf3', 'd6']);
+    expect(afterSicilianD6.some((c) => c.san === 'd4')).toBe(true);
+    expect(afterSicilianD6.some((c) => c.san === 'Bb5+')).toBe(true);
+
+    // Out-of-book position returns empty
+    expect(getOpeningContinuations(['a4', 'h5'])).toEqual([]);
   });
 });

@@ -1,6 +1,18 @@
 import { Chess } from 'chess.js';
 import { describe, expect, it } from 'vitest';
-import { describeReview, grade, gradeSymbol, movePlayed, sanitizeReview, summarizeGameReviews, summarizeReviews, whiteShare, winShareLost } from './review';
+import {
+  GRADE_TEXT,
+  describeReview,
+  grade,
+  gradeSymbol,
+  movePlayed,
+  sanitizeReview,
+  summarizeGameReviews,
+  summarizeReviews,
+  whiteShare,
+  winShareLost,
+  type Grade,
+} from './review';
 
 describe('movePlayed', () => {
   it('finds the move between two positions', () => {
@@ -172,5 +184,91 @@ describe('summarizeGameReviews', () => {
     expect(s.overall?.accuracy).toBe(88);
   });
 });
+
+describe('9-tier grading extensions', () => {
+  const allGrades: Grade[] = [
+    'book',
+    'brilliant',
+    'great',
+    'best',
+    'good',
+    'inaccuracy',
+    'mistake',
+    'blunder',
+    'missed_win',
+  ];
+
+  it('defines labels and symbols for all 9 grades', () => {
+    for (const g of allGrades) {
+      expect(GRADE_TEXT[g]).toBeTruthy();
+    }
+    expect(GRADE_TEXT.book).toBe('Book');
+    expect(GRADE_TEXT.brilliant).toBe('Brilliant');
+    expect(GRADE_TEXT.great).toBe('Great');
+    expect(GRADE_TEXT.missed_win).toBe('Missed Win');
+
+    expect(gradeSymbol('brilliant')).toBe('!!');
+    expect(gradeSymbol('great')).toBe('!');
+    expect(gradeSymbol('missed_win')).toBe('✕');
+    expect(gradeSymbol('book')).toBe('');
+    expect(gradeSymbol('best')).toBe('');
+    expect(gradeSymbol('good')).toBe('');
+    expect(gradeSymbol('inaccuracy')).toBe('?!');
+    expect(gradeSymbol('mistake')).toBe('?');
+    expect(gradeSymbol('blunder')).toBe('??');
+  });
+
+  it('sanitizes all 9 grades and optional motifs while omitting empty motifs for v1 compatibility', () => {
+    for (const g of allGrades) {
+      expect(sanitizeReview({ grade: g, lostPct: 5 })).toEqual({ grade: g, lostPct: 5 });
+    }
+
+    expect(
+      sanitizeReview({
+        grade: 'brilliant',
+        lostPct: 0,
+        motifs: [' sacrifice ', 'fork', 'fork', '', 'x'.repeat(25), 'pin', 'skewer', 'extra'],
+      })
+    ).toEqual({
+      grade: 'brilliant',
+      lostPct: 0,
+      motifs: ['sacrifice', 'fork', 'pin', 'skewer'],
+    });
+
+    // Empty or invalid motifs omitted from returned object
+    const noMotifs = sanitizeReview({ grade: 'book', lostPct: 0, motifs: ['', 'x'.repeat(30), 123] });
+    expect(noMotifs).toEqual({ grade: 'book', lostPct: 0 });
+    expect('motifs' in noMotifs!).toBe(false);
+  });
+
+  it('describes new grades and summarizes counts across all 9 tiers', () => {
+    expect(describeReview('Qg8+', { grade: 'brilliant', lostPct: 0 })).toBe('Brilliant: Qg8+');
+    expect(describeReview('e4', { grade: 'book', lostPct: 0 })).toBe('Book: e4');
+    expect(describeReview('Kd1', { grade: 'great', lostPct: 0 })).toBe('Great: Kd1');
+    expect(describeReview('Qf3', { grade: 'missed_win', lostPct: 24, bestSan: 'Qxh7#' })).toBe(
+      'Missed Win: Qf3 (−24% win chance), best was Qxh7#'
+    );
+
+    const summary = summarizeReviews([
+      { grade: 'book', lostPct: 0 },
+      { grade: 'brilliant', lostPct: 0 },
+      { grade: 'great', lostPct: 0 },
+      { grade: 'missed_win', lostPct: 20 },
+    ])!;
+    expect(summary.counts).toEqual({
+      book: 1,
+      brilliant: 1,
+      great: 1,
+      best: 0,
+      good: 0,
+      inaccuracy: 0,
+      mistake: 0,
+      blunder: 0,
+      missed_win: 1,
+    });
+    expect(summary.accuracy).toBe(95);
+  });
+});
+
 
 
