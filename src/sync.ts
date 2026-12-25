@@ -1,9 +1,54 @@
 import type { Session } from './SessionTabs';
 
+export type SyncGrade =
+  | 'book'
+  | 'brilliant'
+  | 'great'
+  | 'best'
+  | 'good'
+  | 'inaccuracy'
+  | 'mistake'
+  | 'blunder'
+  | 'missed_win';
+
+export type SyncGamePhase = 'opening' | 'middlegame' | 'endgame';
+
+export type BoardTheme = 'sage' | 'walnut' | 'slate' | 'ocean';
+
+export interface SyncDrillItem {
+  id: string;
+  fen: string;
+  bestUci: string;
+  bestSan: string;
+  playedSan?: string;
+  grade?: SyncGrade;
+  motifs: string[];
+  phase?: SyncGamePhase;
+  openingName?: string;
+  sourceSessionName?: string;
+  createdAt: number;
+  nextReviewAt: number;
+  intervalDays: number;
+  ease: number;
+  reps: number;
+  lapses: number;
+  lastResult?: 'solved' | 'failed';
+}
+
+export interface CoachPreferences {
+  coachLevel: 'beginner' | 'club' | 'advanced';
+  coachStyle: 'direct' | 'socratic' | 'encouraging';
+  boardTheme: BoardTheme;
+  soundEnabled: boolean;
+  showThreat: boolean;
+}
+
 export interface SyncState {
   sessions: Session[];
   activeSessionId: string;
   updatedAt: number;
+  drills?: SyncDrillItem[];
+  preferences?: CoachPreferences;
 }
 
 interface PullResponse {

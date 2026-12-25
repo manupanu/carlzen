@@ -133,6 +133,76 @@ describe('HTTP server', () => {
     expect(await unconfigured.json()).toEqual({ error: 'AI coach is not configured on the server' });
   });
 
+  it('validates v2 optional /api/coach fields and forwards multi-turn messages to CoachClient', async () => {
+    let capturedMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [];
+    const capturingClient: CoachClient = {
+      chat: {
+        completions: {
+          async create(body) {
+            capturedMessages = body.messages;
+            async function* gen() {
+              yield { choices: [{ delta: { content: 'Because Nf3 develops with tempo.' } }] };
+            }
+            return gen();
+          },
+        },
+      },
+    };
+    const base = await startServer(createApp({ coachClient: capturingClient, coachRateLimit: 50 }));
+    const validFen = 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2';
+
+    const invalidCases = [
+      { fen: validFen, move: 'Nf3', conversation: 'not-an-array' },
+      { fen: validFen, move: 'Nf3', question: 12345 },
+      { fen: validFen, move: 'Nf3', coachLevel: 'grandmaster' },
+      { fen: validFen, move: 'Nf3', coachStyle: 'angry' },
+      { fen: validFen, move: 'Nf3', mode: 'cheat' },
+      { fen: validFen, move: 'Nf3', hintTier: 4 },
+      { fen: validFen, move: 'Nf3', playedGrade: 'horrible' },
+      { fen: validFen, move: 'Nf3', opening: 'C20' },
+      { fen: validFen, move: 'Nf3', insights: ['fork'] },
+    ];
+
+    for (const payload of invalidCases) {
+      const res = await fetch(`${base}/api/coach`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      expect(res.status).toBe(400);
+    }
+
+    const v2Res = await fetch(`${base}/api/coach`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fen: validFen,
+        move: 'Nf3',
+        coachLevel: 'beginner',
+        coachStyle: 'encouraging',
+        mode: 'followup',
+        playedMove: 'Qh5',
+        playedGrade: 'missed_win',
+        lostPct: 22,
+        opening: { eco: 'C20', name: "King's Pawn Game" },
+        insights: { phase: 'opening', motifs: ['Attack on e5'], threat: 'Nc6' },
+        question: 'Why not Qh5?',
+        conversation: [{ role: 'assistant', content: 'Nf3 develops and attacks e5.' }],
+      }),
+    });
+
+    expect(v2Res.status).toBe(200);
+    expect(await v2Res.text()).toBe('Because Nf3 develops with tempo.');
+    expect(capturedMessages).toHaveLength(4);
+    expect(capturedMessages[0].role).toBe('system');
+    expect(capturedMessages[0].content).toMatch(/beginner/i);
+    expect(capturedMessages[0].content).toMatch(/encouraging/i);
+    expect(capturedMessages[1].role).toBe('user');
+    expect(capturedMessages[1].content).toContain('Played move grade: missed_win');
+    expect(capturedMessages[2]).toEqual({ role: 'assistant', content: 'Nf3 develops and attacks e5.' });
+    expect(capturedMessages[3]).toEqual({ role: 'user', content: 'Why not Qh5?' });
+  });
+
   it('streams filtered /api/coach replies and hides upstream error details', async () => {
     const streamingClient: CoachClient = {
       chat: {
@@ -283,6 +353,77 @@ describe('HTTP server', () => {
     });
     expect(limitedRes.status).toBe(429);
     expect(await limitedRes.json()).toEqual({ error: 'Too many requests, please try again later.' });
+  });
+
+  it('round-trips v2 /api/sync state with drills and preferences', async () => {
+    const base = await startServer(createApp({ coachClient: null, syncRateLimit: 10 }));
+    const token = 'api-sync-v2-token-0123456789';
+    const state = {
+      activeSessionId: 's1',
+      updatedAt: 2000,
+      sessions: [
+        {
+          id: 's1',
+          name: 'Game 1',
+          fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+          orientation: 'white',
+          undoStack: [
+            {
+              fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+              san: 'e4',
+              review: { grade: 'brilliant', lostPct: 0, bestSan: 'e4', motifs: ['sacrifice'] },
+            },
+          ],
+          redoStack: [],
+          lastMove: { from: 'e2', to: 'e4' },
+          updatedAt: 2000,
+        },
+      ],
+      drills: [
+        {
+          id: 'd1',
+          fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+          bestUci: 'e2e4',
+          bestSan: 'e4',
+          playedSan: 'h3',
+          grade: 'mistake',
+          motifs: ['development'],
+          phase: 'opening',
+          openingName: 'Start',
+          sourceSessionName: 'Game 1',
+          createdAt: 1500,
+          nextReviewAt: 2500,
+          intervalDays: 1,
+          ease: 2.5,
+          reps: 1,
+          lapses: 0,
+          lastResult: 'solved',
+        },
+      ],
+      preferences: {
+        coachLevel: 'advanced',
+        coachStyle: 'socratic',
+        boardTheme: 'walnut',
+        soundEnabled: false,
+        showThreat: true,
+      },
+    };
+
+    const pushRes = await fetch(`${base}/api/sync/push`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token, state }),
+    });
+    expect(pushRes.status).toBe(200);
+    expect(await pushRes.json()).toEqual({ state });
+
+    const pullRes = await fetch(`${base}/api/sync/pull`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token }),
+    });
+    expect(pullRes.status).toBe(200);
+    expect(await pullRes.json()).toEqual({ state });
   });
 
   it('returns 400 for invalid sync requests and 500 without leaking paths on storage errors', async () => {

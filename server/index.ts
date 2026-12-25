@@ -5,7 +5,17 @@ import { OpenAI } from 'openai';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import rateLimit from 'express-rate-limit';
-import { COACH_SYSTEM_PROMPT, formatCoachRequest } from './coachPrompt.js';
+import {
+  VALID_COACH_GRADES,
+  VALID_COACH_LEVELS,
+  VALID_COACH_MODES,
+  VALID_COACH_STYLES,
+  buildCoachMessages,
+  type CoachGrade,
+  type CoachLevel,
+  type CoachMode,
+  type CoachStyle,
+} from './coachPrompt.js';
 import { ThinkFilter } from './thinkFilter.js';
 import { SyncValidationError, closeSyncDb, readSyncState, writeSyncState } from './syncStore.js';
 
@@ -32,7 +42,7 @@ export interface CoachClient {
         body: {
           model: string;
           temperature: number;
-          messages: Array<{ role: 'system' | 'user'; content: string }>;
+          messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>;
           stream: true;
         },
         options?: { signal?: AbortSignal },
@@ -69,6 +79,53 @@ export function parseTrustProxy(value: string | undefined): boolean | number | s
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function validateOptionalCoachFields(body: Record<string, unknown>): string | null {
+  if (
+    body.coachLevel !== undefined &&
+    (typeof body.coachLevel !== 'string' || !VALID_COACH_LEVELS.has(body.coachLevel as CoachLevel))
+  ) {
+    return 'Invalid coachLevel in request body';
+  }
+  if (
+    body.coachStyle !== undefined &&
+    (typeof body.coachStyle !== 'string' || !VALID_COACH_STYLES.has(body.coachStyle as CoachStyle))
+  ) {
+    return 'Invalid coachStyle in request body';
+  }
+  if (
+    body.mode !== undefined &&
+    (typeof body.mode !== 'string' || !VALID_COACH_MODES.has(body.mode as CoachMode))
+  ) {
+    return 'Invalid mode in request body';
+  }
+  if (body.hintTier !== undefined && body.hintTier !== 1 && body.hintTier !== 2 && body.hintTier !== 3) {
+    return 'Invalid hintTier in request body';
+  }
+  if (body.playedMove !== undefined && body.playedMove !== null && typeof body.playedMove !== 'string') {
+    return 'Invalid playedMove in request body';
+  }
+  if (
+    body.playedGrade !== undefined &&
+    body.playedGrade !== null &&
+    (typeof body.playedGrade !== 'string' || !VALID_COACH_GRADES.has(body.playedGrade as CoachGrade))
+  ) {
+    return 'Invalid playedGrade in request body';
+  }
+  if (body.opening !== undefined && body.opening !== null && !isPlainObject(body.opening)) {
+    return 'Invalid opening in request body';
+  }
+  if (body.insights !== undefined && body.insights !== null && !isPlainObject(body.insights)) {
+    return 'Invalid insights in request body';
+  }
+  if (body.question !== undefined && typeof body.question !== 'string') {
+    return 'Invalid question in request body';
+  }
+  if (body.conversation !== undefined && !Array.isArray(body.conversation)) {
+    return 'Invalid conversation in request body';
+  }
+  return null;
 }
 
 function createDefaultCoachClient(): CoachClient | null {
@@ -196,6 +253,12 @@ export function createApp(options: CreateAppOptions = {}) {
       return;
     }
 
+    const optionalValidationError = validateOptionalCoachFields(req.body);
+    if (optionalValidationError) {
+      res.status(400).json({ error: optionalValidationError });
+      return;
+    }
+
     const client = getCoachClient();
     if (!client) {
       res.status(503).json({ error: 'AI coach is not configured on the server' });
@@ -211,18 +274,12 @@ export function createApp(options: CreateAppOptions = {}) {
     res.once('close', onClose);
 
     try {
-      const promptBody = formatCoachRequest(req.body);
+      const messages = buildCoachMessages(req.body);
       const stream = await client.chat.completions.create(
         {
           model: aiModel,
           temperature: 0.3,
-          messages: [
-            { role: 'system', content: COACH_SYSTEM_PROMPT },
-            {
-              role: 'user',
-              content: `Explain why Stockfish recommends this move.\n\n${promptBody}`,
-            },
-          ],
+          messages,
           stream: true,
         },
         { signal: abortController.signal },

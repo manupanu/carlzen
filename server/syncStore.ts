@@ -12,18 +12,40 @@ const MAX_SESSION_NAME_LENGTH = 100;
 const MAX_FEN_LENGTH = 200;
 const MAX_SAN_LENGTH = 20;
 const MAX_BEST_SAN_LENGTH = 12;
+const MAX_UCI_LENGTH = 10;
+const MAX_MOTIFS = 4;
+const MAX_MOTIF_LENGTH = 24;
+const MAX_DRILLS = 200;
+const MAX_INTERVAL_DAYS = 3650;
+const MAX_REPS_OR_LAPSES = 10_000;
+const MAX_DRILL_FUTURE_MS = 10 * 365 * 24 * 60 * 60 * 1000;
 const MAX_PAYLOAD_BYTES = 1_000_000;
 const MAX_CLOCK_SKEW_MS = 24 * 60 * 60 * 1000;
 
 const SQUARE_RE = /^[a-h][1-8]$/;
 
-type Grade = 'best' | 'good' | 'inaccuracy' | 'mistake' | 'blunder';
+export type Grade =
+  | 'book'
+  | 'brilliant'
+  | 'great'
+  | 'best'
+  | 'good'
+  | 'inaccuracy'
+  | 'mistake'
+  | 'blunder'
+  | 'missed_win';
+
+export type GamePhase = 'opening' | 'middlegame' | 'endgame';
+export type CoachLevel = 'beginner' | 'club' | 'advanced';
+export type CoachStyle = 'direct' | 'socratic' | 'encouraging';
+export type BoardTheme = 'sage' | 'walnut' | 'slate' | 'ocean';
 
 /** How good a played move was; mirrors `MoveReview` in src/live/review.ts. */
-interface MoveReview {
+export interface MoveReview {
   grade: Grade;
   lostPct: number;
   bestSan?: string;
+  motifs?: string[];
 }
 
 interface HistEntry {
@@ -32,7 +54,50 @@ interface HistEntry {
   review?: MoveReview;
 }
 
-const GRADES: Grade[] = ['best', 'good', 'inaccuracy', 'mistake', 'blunder'];
+export interface SyncDrillItem {
+  id: string;
+  fen: string;
+  bestUci: string;
+  bestSan: string;
+  playedSan?: string;
+  grade?: Grade;
+  motifs: string[];
+  phase?: GamePhase;
+  openingName?: string;
+  sourceSessionName?: string;
+  createdAt: number;
+  nextReviewAt: number;
+  intervalDays: number;
+  ease: number;
+  reps: number;
+  lapses: number;
+  lastResult?: 'solved' | 'failed';
+}
+
+export interface CoachPreferences {
+  coachLevel: CoachLevel;
+  coachStyle: CoachStyle;
+  boardTheme: BoardTheme;
+  soundEnabled: boolean;
+  showThreat: boolean;
+}
+
+const VALID_GRADES = new Set<Grade>([
+  'book',
+  'brilliant',
+  'great',
+  'best',
+  'good',
+  'inaccuracy',
+  'mistake',
+  'blunder',
+  'missed_win',
+]);
+
+const VALID_PHASES = new Set<GamePhase>(['opening', 'middlegame', 'endgame']);
+const VALID_COACH_LEVELS = new Set<CoachLevel>(['beginner', 'club', 'advanced']);
+const VALID_COACH_STYLES = new Set<CoachStyle>(['direct', 'socratic', 'encouraging']);
+const VALID_BOARD_THEMES = new Set<BoardTheme>(['sage', 'walnut', 'slate', 'ocean']);
 
 export class SyncValidationError extends Error {
   constructor(message: string) {
@@ -41,8 +106,32 @@ export class SyncValidationError extends Error {
   }
 }
 
+function stripControlChars(value: string): string {
+  let cleaned = '';
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code >= 32 && code !== 127) cleaned += value[i];
+  }
+  return cleaned;
+}
+
+function sanitizeMotifs(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const motifs: string[] = [];
+  for (const item of value) {
+    if (typeof item !== 'string') continue;
+    const cleaned = stripControlChars(item).trim().slice(0, MAX_MOTIF_LENGTH);
+    if (!cleaned) continue;
+    if (!motifs.includes(cleaned)) {
+      motifs.push(cleaned);
+    }
+    if (motifs.length >= MAX_MOTIFS) break;
+  }
+  return motifs;
+}
+
 export function sanitizeReview(value: unknown): MoveReview | undefined {
-  if (!isObject(value) || typeof value.grade !== 'string' || !GRADES.includes(value.grade as Grade)) {
+  if (!isObject(value) || typeof value.grade !== 'string' || !VALID_GRADES.has(value.grade as Grade)) {
     return undefined;
   }
 
@@ -58,7 +147,150 @@ export function sanitizeReview(value: unknown): MoveReview | undefined {
   ) {
     review.bestSan = value.bestSan;
   }
+  const motifs = sanitizeMotifs(value.motifs);
+  if (motifs.length > 0) {
+    review.motifs = motifs;
+  }
   return review;
+}
+
+function sanitizeDrill(value: unknown, documentUpdatedAt: number): SyncDrillItem | null {
+  if (!isObject(value)) return null;
+
+  if (
+    typeof value.id !== 'string' ||
+    value.id.trim().length === 0 ||
+    value.id.length > MAX_ID_LENGTH ||
+    hasControlChars(value.id)
+  ) {
+    return null;
+  }
+
+  if (
+    typeof value.fen !== 'string' ||
+    value.fen.trim().length === 0 ||
+    value.fen.length > MAX_FEN_LENGTH ||
+    hasControlChars(value.fen)
+  ) {
+    return null;
+  }
+
+  if (
+    typeof value.bestUci !== 'string' ||
+    value.bestUci.trim().length < 4 ||
+    value.bestUci.length > MAX_UCI_LENGTH ||
+    hasControlChars(value.bestUci)
+  ) {
+    return null;
+  }
+
+  if (
+    typeof value.bestSan !== 'string' ||
+    value.bestSan.trim().length === 0 ||
+    value.bestSan.length > MAX_SAN_LENGTH ||
+    hasControlChars(value.bestSan)
+  ) {
+    return null;
+  }
+
+  const createdAt = toTimestamp(value.createdAt, documentUpdatedAt);
+  const maxNextReviewAt = Date.now() + MAX_DRILL_FUTURE_MS;
+  const nextReviewAt = toTimestamp(value.nextReviewAt, createdAt, maxNextReviewAt);
+  const intervalDays =
+    typeof value.intervalDays === 'number' && Number.isFinite(value.intervalDays)
+      ? Math.min(MAX_INTERVAL_DAYS, Math.max(0, value.intervalDays))
+      : 0;
+  const ease =
+    typeof value.ease === 'number' && Number.isFinite(value.ease)
+      ? Math.min(3.0, Math.max(1.3, value.ease))
+      : 2.5;
+  const reps =
+    typeof value.reps === 'number' && Number.isFinite(value.reps)
+      ? Math.min(MAX_REPS_OR_LAPSES, Math.max(0, Math.trunc(value.reps)))
+      : 0;
+  const lapses =
+    typeof value.lapses === 'number' && Number.isFinite(value.lapses)
+      ? Math.min(MAX_REPS_OR_LAPSES, Math.max(0, Math.trunc(value.lapses)))
+      : 0;
+
+  const drill: SyncDrillItem = {
+    id: value.id,
+    fen: value.fen,
+    bestUci: value.bestUci,
+    bestSan: value.bestSan,
+    motifs: sanitizeMotifs(value.motifs),
+    createdAt,
+    nextReviewAt,
+    intervalDays,
+    ease,
+    reps,
+    lapses,
+  };
+
+  if (
+    typeof value.playedSan === 'string' &&
+    value.playedSan.trim().length > 0 &&
+    value.playedSan.length <= MAX_SAN_LENGTH &&
+    !hasControlChars(value.playedSan)
+  ) {
+    drill.playedSan = value.playedSan;
+  }
+
+  if (typeof value.grade === 'string' && VALID_GRADES.has(value.grade as Grade)) {
+    drill.grade = value.grade as Grade;
+  }
+
+  if (typeof value.phase === 'string' && VALID_PHASES.has(value.phase as GamePhase)) {
+    drill.phase = value.phase as GamePhase;
+  }
+
+  if (typeof value.openingName === 'string') {
+    const cleaned = stripControlChars(value.openingName).trim().slice(0, MAX_SESSION_NAME_LENGTH);
+    if (cleaned) drill.openingName = cleaned;
+  }
+
+  if (typeof value.sourceSessionName === 'string') {
+    const cleaned = stripControlChars(value.sourceSessionName).trim().slice(0, MAX_SESSION_NAME_LENGTH);
+    if (cleaned) drill.sourceSessionName = cleaned;
+  }
+
+  if (value.lastResult === 'solved' || value.lastResult === 'failed') {
+    drill.lastResult = value.lastResult;
+  }
+
+  return drill;
+}
+
+function sanitizeDrills(value: unknown, documentUpdatedAt: number): SyncDrillItem[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const deduped = new Map<string, SyncDrillItem>();
+  for (const item of value) {
+    const drill = sanitizeDrill(item, documentUpdatedAt);
+    if (!drill) continue;
+    deduped.set(drill.id, drill);
+    if (deduped.size >= MAX_DRILLS) break;
+  }
+  return Array.from(deduped.values());
+}
+
+export function sanitizePreferences(value: unknown): CoachPreferences | undefined {
+  if (!isObject(value)) return undefined;
+  return {
+    coachLevel:
+      typeof value.coachLevel === 'string' && VALID_COACH_LEVELS.has(value.coachLevel as CoachLevel)
+        ? (value.coachLevel as CoachLevel)
+        : 'club',
+    coachStyle:
+      typeof value.coachStyle === 'string' && VALID_COACH_STYLES.has(value.coachStyle as CoachStyle)
+        ? (value.coachStyle as CoachStyle)
+        : 'direct',
+    boardTheme:
+      typeof value.boardTheme === 'string' && VALID_BOARD_THEMES.has(value.boardTheme as BoardTheme)
+        ? (value.boardTheme as BoardTheme)
+        : 'sage',
+    soundEnabled: typeof value.soundEnabled === 'boolean' ? value.soundEnabled : true,
+    showThreat: typeof value.showThreat === 'boolean' ? value.showThreat : false,
+  };
 }
 
 interface SessionRecord {
@@ -76,6 +308,8 @@ export interface SyncState {
   sessions: SessionRecord[];
   activeSessionId: string;
   updatedAt: number;
+  drills?: SyncDrillItem[];
+  preferences?: CoachPreferences;
 }
 
 interface DbHandle {
@@ -295,11 +529,27 @@ function sanitizeState(value: unknown): SyncState {
       ? value.activeSessionId
       : safeSessions[0].id;
 
-  return {
+  const state: SyncState = {
     sessions: safeSessions,
     activeSessionId,
     updatedAt,
   };
+
+  if (value.drills !== undefined) {
+    const drills = sanitizeDrills(value.drills, updatedAt);
+    if (drills !== undefined) {
+      state.drills = drills;
+    }
+  }
+
+  if (value.preferences !== undefined) {
+    const preferences = sanitizePreferences(value.preferences);
+    if (preferences !== undefined) {
+      state.preferences = preferences;
+    }
+  }
+
+  return state;
 }
 
 function parseStoredState(payload: string): SyncState | null {

@@ -8,8 +8,10 @@ import {
   SyncValidationError,
   closeSyncDb,
   readSyncState,
+  sanitizePreferences,
   sanitizeReview,
   writeSyncState,
+  type Grade,
 } from './syncStore';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'carlzen-sync-'));
@@ -67,6 +69,166 @@ describe('syncStore', () => {
 
   it('clamps out-of-range review values', () => {
     expect(sanitizeReview({ grade: 'mistake', lostPct: 250 })).toEqual({ grade: 'mistake', lostPct: 100 });
+  });
+
+  it('accepts all 9 grade tiers and sanitizes optional motifs on MoveReview', () => {
+    const allGrades: Grade[] = [
+      'book',
+      'brilliant',
+      'great',
+      'best',
+      'good',
+      'inaccuracy',
+      'mistake',
+      'blunder',
+      'missed_win',
+    ];
+    for (const grade of allGrades) {
+      expect(sanitizeReview({ grade, lostPct: 5 })).toEqual({ grade, lostPct: 5 });
+    }
+
+    expect(
+      sanitizeReview({
+        grade: 'brilliant',
+        lostPct: 0,
+        bestSan: 'Nxf7',
+        motifs: ['fork', 'sacrifice\n', 'x'.repeat(40), 'pin', 'extra_fifth', '   ', 42],
+      }),
+    ).toEqual({
+      grade: 'brilliant',
+      lostPct: 0,
+      bestSan: 'Nxf7',
+      motifs: ['fork', 'sacrifice', 'x'.repeat(24), 'pin'],
+    });
+
+    // Empty/invalid motifs array is omitted for v1 backward compatibility
+    expect(sanitizeReview({ grade: 'best', lostPct: 0, motifs: ['  ', 123] })).toEqual({
+      grade: 'best',
+      lostPct: 0,
+    });
+  });
+
+  it('omits drills and preferences when absent for strict v1 backward compatibility', () => {
+    const token = 'token-v1-compat-0123456789';
+    const v1State = stateWith([{ fen: FEN, san: 'e4' }], 1000);
+    const saved = writeSyncState(token, v1State);
+    expect(saved).toEqual(v1State);
+    expect('drills' in saved).toBe(false);
+    expect('preferences' in saved).toBe(false);
+
+    const loaded = readSyncState(token);
+    expect(loaded).toEqual(v1State);
+    expect(loaded && 'drills' in loaded).toBe(false);
+    expect(loaded && 'preferences' in loaded).toBe(false);
+  });
+
+  it('sanitizes, caps, clamps, and persists drills and preferences', () => {
+    const token = 'token-v2-drills-0123456789';
+    const futureReview = Date.now() + 30 * 24 * 60 * 60 * 1000;
+    const rawDrills = [
+      // Invalid drills should be dropped
+      null,
+      { id: '', fen: FEN, bestUci: 'e2e4', bestSan: 'e4' },
+      { id: 'bad-uci', fen: FEN, bestUci: 'e2', bestSan: 'e4' },
+      // Valid drill with clamping and truncation
+      {
+        id: 'drill-clamp',
+        fen: FEN,
+        bestUci: 'e2e4',
+        bestSan: 'e4',
+        playedSan: 'h3',
+        grade: 'missed_win',
+        motifs: ['fork', 'pin', 'skewer', 'outpost', 'dropped'],
+        phase: 'middlegame',
+        openingName: 'Sicilian\n' + 'O'.repeat(120),
+        sourceSessionName: 'White vs Black',
+        createdAt: 1000,
+        nextReviewAt: futureReview,
+        intervalDays: 9999,
+        ease: 0.5,
+        reps: 3.9,
+        lapses: -2,
+        lastResult: 'solved',
+      },
+      // Another 205 valid drills to verify MAX_DRILLS = 200 cap
+      ...Array.from({ length: 205 }, (_, i) => ({
+        id: `d-${i}`,
+        fen: FEN,
+        bestUci: 'g1f3',
+        bestSan: 'Nf3',
+        motifs: [],
+        createdAt: 1000,
+        nextReviewAt: 2000,
+        intervalDays: 1,
+        ease: 4.5,
+        reps: 1,
+        lapses: 0,
+      })),
+    ];
+
+    const saved = writeSyncState(token, {
+      ...stateWith([], 2000),
+      drills: rawDrills,
+      preferences: {
+        coachLevel: 'beginner',
+        coachStyle: 'encouraging',
+        boardTheme: 'ocean',
+        soundEnabled: false,
+        showThreat: true,
+      },
+    });
+
+    expect(saved.drills).toHaveLength(200);
+    expect(saved.drills![0]).toEqual({
+      id: 'drill-clamp',
+      fen: FEN,
+      bestUci: 'e2e4',
+      bestSan: 'e4',
+      playedSan: 'h3',
+      grade: 'missed_win',
+      motifs: ['fork', 'pin', 'skewer', 'outpost'],
+      phase: 'middlegame',
+      openingName: ('Sicilian' + 'O'.repeat(120)).slice(0, 100),
+      sourceSessionName: 'White vs Black',
+      createdAt: 1000,
+      nextReviewAt: Math.trunc(futureReview),
+      intervalDays: 3650,
+      ease: 1.3,
+      reps: 3,
+      lapses: 0,
+      lastResult: 'solved',
+    });
+    expect(saved.drills![1].ease).toBe(3.0);
+    expect(saved.preferences).toEqual({
+      coachLevel: 'beginner',
+      coachStyle: 'encouraging',
+      boardTheme: 'ocean',
+      soundEnabled: false,
+      showThreat: true,
+    });
+
+    const loaded = readSyncState(token);
+    expect(loaded).toEqual(saved);
+  });
+
+  it('sanitizes partial or invalid preferences cleanly', () => {
+    expect(sanitizePreferences('invalid')).toBeUndefined();
+    expect(sanitizePreferences(null)).toBeUndefined();
+    expect(
+      sanitizePreferences({
+        coachLevel: 'invalid',
+        coachStyle: 'socratic',
+        boardTheme: 'neon',
+        soundEnabled: 'yes',
+        showThreat: true,
+      }),
+    ).toEqual({
+      coachLevel: 'club',
+      coachStyle: 'socratic',
+      boardTheme: 'sage',
+      soundEnabled: true,
+      showThreat: true,
+    });
   });
 
   it('rejects invalid tokens with SyncValidationError', () => {

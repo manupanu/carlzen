@@ -1,5 +1,71 @@
 import { Chess, type Color, type PieceSymbol, type Square } from 'chess.js';
 
+export type CoachLevel = 'beginner' | 'club' | 'advanced';
+export type CoachStyle = 'direct' | 'socratic' | 'encouraging';
+export type CoachMode = 'explain' | 'review-move' | 'followup' | 'hint';
+export type CoachGamePhase = 'opening' | 'middlegame' | 'endgame';
+export type CoachGrade =
+  | 'book'
+  | 'brilliant'
+  | 'great'
+  | 'best'
+  | 'good'
+  | 'inaccuracy'
+  | 'mistake'
+  | 'blunder'
+  | 'missed_win';
+
+export interface CoachOpening {
+  eco?: string;
+  name?: string;
+}
+
+export interface CoachInsights {
+  phase?: CoachGamePhase;
+  motifs?: string[];
+  positionalFactors?: string[];
+  threat?: string;
+}
+
+export interface CoachConversationTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface CoachMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+}
+
+export interface CoachRequestBody {
+  fen?: string;
+  move?: string;
+  moveUci?: string;
+  evaluation?: string;
+  scoreCp?: number;
+  scoreMate?: number;
+  engineDepth?: number;
+  topLines?: Array<{
+    rank: number;
+    cp?: number;
+    mate?: number;
+    uci: string[];
+    san: string[];
+  }>;
+  recentMoves?: string[];
+  coachLevel?: CoachLevel;
+  coachStyle?: CoachStyle;
+  mode?: CoachMode;
+  playedMove?: string;
+  playedGrade?: CoachGrade;
+  lostPct?: number;
+  opening?: CoachOpening;
+  insights?: CoachInsights;
+  hintTier?: 1 | 2 | 3;
+  question?: string;
+  conversation?: CoachConversationTurn[];
+}
+
 export const COACH_SYSTEM_PROMPT = `You are CarlZen, a friendly chess coach. Stockfish has already picked the best move; your job is to explain it to a club player in plain language.
 
 Rules:
@@ -11,6 +77,22 @@ Rules:
 - If the evaluation is close to equal and many moves are about as good, say that the move is a sound choice, not the only one.
 - Do not quote raw centipawn numbers or engine jargon ("depth", "PV", "cp"). Describe the evaluation in words like "slightly better", "clearly better" or "winning".
 - Write 3-4 short sentences of plain text. No markdown, no bullet points, no preface like "Sure" or "Great question", no reasoning steps, no XML-like tags.`;
+
+export const VALID_COACH_LEVELS = new Set<CoachLevel>(['beginner', 'club', 'advanced']);
+export const VALID_COACH_STYLES = new Set<CoachStyle>(['direct', 'socratic', 'encouraging']);
+export const VALID_COACH_MODES = new Set<CoachMode>(['explain', 'review-move', 'followup', 'hint']);
+export const VALID_COACH_PHASES = new Set<CoachGamePhase>(['opening', 'middlegame', 'endgame']);
+export const VALID_COACH_GRADES = new Set<CoachGrade>([
+  'book',
+  'brilliant',
+  'great',
+  'best',
+  'good',
+  'inaccuracy',
+  'mistake',
+  'blunder',
+  'missed_win',
+]);
 
 const PIECE_NAMES: Record<PieceSymbol, string> = {
   p: 'pawn',
@@ -27,8 +109,19 @@ const MAX_FEN_LENGTH = 200;
 const MAX_MOVE_LENGTH = 20;
 const MAX_UCI_LENGTH = 10;
 const MAX_EVAL_LENGTH = 64;
+const MAX_OPENING_ECO_LENGTH = 16;
+const MAX_OPENING_NAME_LENGTH = 100;
+const MAX_INSIGHT_ITEMS = 6;
+const MAX_INSIGHT_ITEM_LENGTH = 80;
+const MAX_QUESTION_LENGTH = 300;
+const MAX_CONVERSATION_TURNS = 6;
+const MAX_CONVERSATION_CONTENT_LENGTH = 600;
 
 const colorName = (color: Color) => (color === 'w' ? 'White' : 'Black');
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
 function asFiniteNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
@@ -43,6 +136,63 @@ function cleanText(value: unknown, maxLength: number): string {
     cleaned += code < 32 || code === 127 ? ' ' : value[i];
   }
   return cleaned.replace(/\s+/g, ' ').trim().slice(0, maxLength);
+}
+
+function parseCoachLevel(value: unknown): CoachLevel {
+  return typeof value === 'string' && VALID_COACH_LEVELS.has(value as CoachLevel)
+    ? (value as CoachLevel)
+    : 'club';
+}
+
+function parseCoachStyle(value: unknown): CoachStyle {
+  return typeof value === 'string' && VALID_COACH_STYLES.has(value as CoachStyle)
+    ? (value as CoachStyle)
+    : 'direct';
+}
+
+function parseCoachMode(value: unknown): CoachMode {
+  return typeof value === 'string' && VALID_COACH_MODES.has(value as CoachMode)
+    ? (value as CoachMode)
+    : 'explain';
+}
+
+function parseCoachGrade(value: unknown): CoachGrade | undefined {
+  return typeof value === 'string' && VALID_COACH_GRADES.has(value as CoachGrade)
+    ? (value as CoachGrade)
+    : undefined;
+}
+
+function parseCoachPhase(value: unknown): CoachGamePhase | undefined {
+  return typeof value === 'string' && VALID_COACH_PHASES.has(value as CoachGamePhase)
+    ? (value as CoachGamePhase)
+    : undefined;
+}
+
+function parseHintTier(value: unknown): 1 | 2 | 3 {
+  if (value === 1 || value === 2 || value === 3) return value;
+  return 1;
+}
+
+function sanitizeInsightList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => cleanText(item, MAX_INSIGHT_ITEM_LENGTH))
+    .filter((item) => item.length > 0)
+    .slice(0, MAX_INSIGHT_ITEMS);
+}
+
+function sanitizeConversation(value: unknown): CoachConversationTurn[] {
+  if (!Array.isArray(value)) return [];
+  const turns: CoachConversationTurn[] = [];
+  for (const entry of value) {
+    if (!isPlainObject(entry)) continue;
+    const role = entry.role;
+    if (role !== 'user' && role !== 'assistant') continue;
+    const content = cleanText(entry.content, MAX_CONVERSATION_CONTENT_LENGTH);
+    if (!content) continue;
+    turns.push({ role, content });
+  }
+  return turns.slice(-MAX_CONVERSATION_TURNS);
 }
 
 /** A score in centipawns / mate-in-n from White's perspective, flipped to the side that is to move. */
@@ -113,12 +263,29 @@ function listPieces(chess: Chess, color: Color): string {
     .join(' ');
 }
 
+function describeMoveVerbs(
+  played: ReturnType<Chess['move']>,
+  chess: Chess,
+  deliveredCheckmate: boolean,
+): string {
+  const verbs: string[] = [];
+  if (played.isKingsideCastle()) verbs.push('castles kingside');
+  else if (played.isQueensideCastle()) verbs.push('castles queenside');
+  else verbs.push(`moves the ${PIECE_NAMES[played.piece]} from ${played.from} to ${played.to}`);
+  if (played.captured) verbs.push(`captures a ${PIECE_NAMES[played.captured]}`);
+  if (played.promotion) verbs.push(`promotes to a ${PIECE_NAMES[played.promotion]}`);
+  if (deliveredCheckmate) verbs.push('delivers checkmate');
+  else if (chess.isCheck()) verbs.push('gives check');
+  return verbs.join(', ');
+}
+
 /** Facts derived from the FEN and the best move, so the model does not have to read the board itself. */
 function describePosition(
   fen: string,
   san: string,
   score: { cp?: number; mate?: number },
   lines: Array<{ rank: number; cp?: number; mate?: number; san: string[] }>,
+  playedSan?: string,
 ): string[] {
   let chess: Chess;
   try {
@@ -154,15 +321,7 @@ function describePosition(
   }
 
   const deliveredCheckmate = chess.isCheckmate();
-  const verbs: string[] = [];
-  if (played.isKingsideCastle()) verbs.push('castles kingside');
-  else if (played.isQueensideCastle()) verbs.push('castles queenside');
-  else verbs.push(`moves the ${PIECE_NAMES[played.piece]} from ${played.from} to ${played.to}`);
-  if (played.captured) verbs.push(`captures a ${PIECE_NAMES[played.captured]}`);
-  if (played.promotion) verbs.push(`promotes to a ${PIECE_NAMES[played.promotion]}`);
-  if (deliveredCheckmate) verbs.push('delivers checkmate');
-  else if (chess.isCheck()) verbs.push('gives check');
-  facts.push(`The move ${verbs.join(', ')}.`);
+  facts.push(`The move ${describeMoveVerbs(played, chess, deliveredCheckmate)}.`);
 
   const created = targets(chess, mover).filter((target) => !before.has(target));
   if (created.length > 0) facts.push(`After the move it newly attacks: ${created.join(', ')}.`);
@@ -209,28 +368,114 @@ function describePosition(
     }
   }
 
+  if (playedSan && playedSan !== san) {
+    try {
+      const altChess = new Chess(fen);
+      const playedMoveObj = altChess.move(playedSan);
+      const altMate = altChess.isCheckmate();
+      facts.push(`Played move (${playedSan}) ${describeMoveVerbs(playedMoveObj, altChess, altMate)}.`);
+      const playedExposed = targets(altChess, opponent).filter((target) => !threatenedSet.has(target));
+      if (playedExposed.length > 0 && !altMate) {
+        facts.push(`After the played move (${playedSan}), the opponent could attack: ${playedExposed.join(', ')}.`);
+      }
+    } catch {
+      // Ignore illegal or mismatched playedMove SAN.
+    }
+  } else if (playedSan && playedSan === san) {
+    facts.push(`The player played the engine's recommended move (${playedSan}).`);
+  }
+
   facts.push(`White pieces: ${whitePieces}`, `Black pieces: ${blackPieces}`);
   return facts;
 }
 
+const LEVEL_GUIDANCE: Record<CoachLevel, string> = {
+  beginner:
+    'Audience: Beginner player. Use plain, everyday English with minimal jargon (if you mention a motif like a fork or pin, explain what it does simply). Focus on one clear, actionable idea such as king safety, undefended pieces, basic development, or a simple capture in 2-3 short sentences.',
+  club:
+    'Audience: Club player. Explain the main tactical idea, threat, or positional plan clearly, naming pieces and squares and briefly noting the opponent\'s best reply or why alternatives fall short in 3-4 short sentences.',
+  advanced:
+    'Audience: Advanced player. Be sharp and concrete: highlight forcing lines, structural nuances, initiative, prophylaxis, and the exact reason the runner-up move falls short in 3-4 crisp sentences.',
+};
+
+const STYLE_GUIDANCE: Record<CoachStyle, string> = {
+  direct: 'Tone: Direct and clear. Get straight to the key chess point with zero filler.',
+  socratic:
+    'Tone: Socratic. Guide the player\'s understanding by weaving in one crisp guiding question or observation that prompts them to notice the key feature themselves while still delivering a clear, grounded point.',
+  encouraging:
+    'Tone: Encouraging and supportive. Keep feedback constructive and motivating, framing mistakes as concrete opportunities to improve without flattery or fluff.',
+};
+
+const MODE_GUIDANCE: Record<CoachMode, string> = {
+  explain:
+    'Task: Explain why Stockfish recommends the best move. Lead with the single most important idea (a tactic or forced win, threat created or parried, material gain, king safety, piece activity, pawn structure, or plan).',
+  'review-move':
+    'Task: Review the move that was played compared to Stockfish\'s best move. If the played move was an inaccuracy, mistake, blunder, or missed win, clearly explain WHY it went wrong (what it allowed or missed) and why the best move is stronger. If the played move was book, best, great, or brilliant, explain what makes it strong.',
+  hint:
+    'Task: Give a progressive hint that strictly obeys the requested Hint Tier:\n' +
+    '- Tier 1: Give ONLY a high-level concept, tactical theme, or piece type/area to examine. NEVER reveal the destination square, exact move, or SAN notation.\n' +
+    '- Tier 2: Name the specific piece to move and the target area, file/rank, or concrete plan, but STILL do NOT reveal the exact move or SAN notation.\n' +
+    '- Tier 3: Reveal the full concrete best move and explain briefly why it works.',
+  followup:
+    'Task: Answer the player\'s follow-up question directly and concisely (2-4 short sentences), strictly grounded in the supplied position facts, motifs, and engine lines. If the supplied data does not cover a speculative sideline, say so plainly instead of guessing.',
+};
+
+/** Builds a tailored, fact-grounded coaching system prompt for the given level, style, and mode. */
+export function buildCoachSystemPrompt(
+  level: CoachLevel = 'club',
+  style: CoachStyle = 'direct',
+  mode: CoachMode = 'explain',
+): string {
+  const safeLevel = parseCoachLevel(level);
+  const safeStyle = parseCoachStyle(style);
+  const safeMode = parseCoachMode(mode);
+
+  if (safeLevel === 'club' && safeStyle === 'direct' && safeMode === 'explain') {
+    return COACH_SYSTEM_PROMPT;
+  }
+
+  const squareRule =
+    safeMode === 'hint'
+      ? '- On Tier 1 and Tier 2 hints, never reveal the exact move or SAN notation (and on Tier 1, never reveal the destination square); on Tier 3, name pieces and squares clearly.'
+      : '- Name pieces and squares (for example "the knight on f3"), not just coordinates.';
+
+  return [
+    'You are CarlZen, a chess coach. Stockfish and the supplied analysis have already evaluated the position.',
+    '',
+    LEVEL_GUIDANCE[safeLevel],
+    STYLE_GUIDANCE[safeStyle],
+    MODE_GUIDANCE[safeMode],
+    '',
+    'Rules:',
+    '- The engine data, insights, and the "Facts" section are authoritative. Never recalculate the position, never invent tactics, pins, threats or lines that are not in the supplied data. If you are unsure, say less.',
+    '- Address the player to move as "you" and the opponent as "your opponent" or by colour.',
+    squareRule,
+    '- If a mate or a forced material win is in the data, mention it plainly (unless restricted by Hint Tier 1 or 2).',
+    '- If the evaluation is close to equal and many moves are about as good, say that the move is a sound choice, not the only one.',
+    '- Do not quote raw centipawn numbers or engine jargon ("depth", "PV", "cp"). Describe the evaluation in words like "slightly better", "clearly better" or "winning".',
+    '- Write plain text only. No markdown, no bullet points, no preface like "Sure" or "Great question", no reasoning steps, no XML-like tags.',
+  ].join('\n');
+}
+
 /** Builds the engine-context part of the coach prompt from an untrusted request body. */
-export function formatCoachRequest(body: Record<string, unknown>) {
-  const fen = cleanText(body.fen, MAX_FEN_LENGTH);
-  const move = cleanText(body.move, MAX_MOVE_LENGTH);
-  const moveUci = cleanText(body.moveUci, MAX_UCI_LENGTH);
-  const evaluation = cleanText(body.evaluation, MAX_EVAL_LENGTH);
-  const scoreCp = asFiniteNumber(body.scoreCp);
-  const scoreMate = asFiniteNumber(body.scoreMate);
-  const engineDepth = asFiniteNumber(body.engineDepth);
-  const recentMoves = Array.isArray(body.recentMoves)
-    ? body.recentMoves
+export function formatCoachRequest(body: Record<string, unknown> | CoachRequestBody): string {
+  const raw = body as Record<string, unknown>;
+  const fen = cleanText(raw.fen, MAX_FEN_LENGTH);
+  const move = cleanText(raw.move, MAX_MOVE_LENGTH);
+  const moveUci = cleanText(raw.moveUci, MAX_UCI_LENGTH);
+  const evaluation = cleanText(raw.evaluation, MAX_EVAL_LENGTH);
+  const scoreCp = asFiniteNumber(raw.scoreCp);
+  const scoreMate = asFiniteNumber(raw.scoreMate);
+  const engineDepth = asFiniteNumber(raw.engineDepth);
+  const recentMoves = Array.isArray(raw.recentMoves)
+    ? raw.recentMoves
         .map((item) => cleanText(item, MAX_MOVE_LENGTH))
         .filter((item) => item.length > 0)
         .slice(-8)
     : [];
-  const topLines = Array.isArray(body.topLines)
-    ? body.topLines
-        .filter((line): line is Record<string, unknown> => typeof line === 'object' && line !== null && !Array.isArray(line))
+  const topLines = Array.isArray(raw.topLines)
+    ? raw.topLines
+        .filter((line): line is Record<string, unknown> => isPlainObject(line))
         .slice(0, 3)
         .map((line, index) => {
           const rank = asFiniteNumber(line.rank);
@@ -254,9 +499,32 @@ export function formatCoachRequest(body: Record<string, unknown>) {
         })
     : [];
 
+  const playedMove = cleanText(raw.playedMove, MAX_MOVE_LENGTH);
+  const playedGrade = parseCoachGrade(raw.playedGrade);
+  const rawLostPct = asFiniteNumber(raw.lostPct);
+  const lostPct =
+    rawLostPct !== undefined ? Math.min(100, Math.max(0, Math.round(rawLostPct))) : undefined;
+
+  const openingObj = isPlainObject(raw.opening) ? raw.opening : undefined;
+  const openingEco = openingObj ? cleanText(openingObj.eco, MAX_OPENING_ECO_LENGTH) : '';
+  const openingName = openingObj ? cleanText(openingObj.name, MAX_OPENING_NAME_LENGTH) : '';
+  const openingLabel = [openingEco, openingName].filter(Boolean).join(' ');
+
+  const insightsObj = isPlainObject(raw.insights) ? raw.insights : undefined;
+  const phase = insightsObj ? parseCoachPhase(insightsObj.phase) : undefined;
+  const motifs = insightsObj ? sanitizeInsightList(insightsObj.motifs) : [];
+  const positionalFactors = insightsObj ? sanitizeInsightList(insightsObj.positionalFactors) : [];
+  const threat = insightsObj ? cleanText(insightsObj.threat, MAX_INSIGHT_ITEM_LENGTH) : '';
+
   // The top line's score is the best score; fall back to the single score sent with the request.
   const score = { cp: scoreCp ?? topLines[0]?.cp, mate: scoreMate ?? topLines[0]?.mate };
-  const facts = fen && move ? describePosition(fen, move, score, topLines) : [];
+  const facts = fen && move ? describePosition(fen, move, score, topLines, playedMove || undefined) : [];
+
+  const playedGradeLine = playedGrade
+    ? `Played move grade: ${playedGrade}${lostPct !== undefined ? ` (${lostPct}% win-chance loss)` : ''}`
+    : lostPct !== undefined
+      ? `Played move win-chance loss: ${lostPct}%`
+      : null;
 
   return [
     `Position FEN: ${fen}`,
@@ -278,8 +546,93 @@ export function formatCoachRequest(body: Record<string, unknown>) {
           })
           .join('\n')}`
       : null,
+    openingLabel ? `Opening: ${openingLabel}` : null,
+    playedMove ? `Played move (SAN): ${playedMove}` : null,
+    playedGradeLine,
+    phase ? `Game phase: ${phase}` : null,
+    motifs.length > 0 ? `Detected motifs: ${motifs.join('; ')}` : null,
+    positionalFactors.length > 0 ? `Positional factors: ${positionalFactors.join('; ')}` : null,
+    threat ? `Immediate opponent threat: ${threat}` : null,
     facts.length > 0 ? `Facts:\n${facts.join('\n')}` : null,
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+function buildModeTaskPrompt(
+  mode: CoachMode,
+  move: string,
+  playedMove: string,
+  playedGrade: CoachGrade | undefined,
+  hintTier: 1 | 2 | 3,
+  question: string,
+): string {
+  switch (mode) {
+    case 'review-move':
+      if (playedMove && playedMove !== move) {
+        return playedGrade
+          ? `Review the played move ${playedMove} (graded ${playedGrade}) compared to Stockfish's best move ${move}, and explain why ${move} is better.`
+          : `Review the played move ${playedMove} compared to Stockfish's best move ${move}, and explain why ${move} is better.`;
+      }
+      if (playedMove) {
+        return playedGrade
+          ? `Explain why the played move ${playedMove} (graded ${playedGrade}) is a strong choice.`
+          : `Explain why the played move ${playedMove} is a strong choice.`;
+      }
+      return 'Review the position and explain why Stockfish recommends this move.';
+    case 'hint':
+      if (hintTier === 1) {
+        return 'Give a Hint Tier 1 nudge for the best move: share only the general concept, motif, or piece type to think about without revealing the destination square or exact move.';
+      }
+      if (hintTier === 2) {
+        return 'Give a Hint Tier 2 nudge for the best move: name the specific piece and the target area or concrete plan without revealing the exact SAN move.';
+      }
+      return 'Give a Hint Tier 3 reveal: state the exact best move and briefly explain why it works.';
+    case 'followup':
+      return question
+        ? `Answer the player's question about this position: ${question}`
+        : 'Answer the player\'s follow-up concisely using the position data.';
+    case 'explain':
+    default:
+      return 'Explain why Stockfish recommends this move.';
+  }
+}
+
+/** Builds the complete system + context + conversation message list for the coach completion API. */
+export function buildCoachMessages(body: Record<string, unknown> | CoachRequestBody): CoachMessage[] {
+  const raw = body as Record<string, unknown>;
+  const level = parseCoachLevel(raw.coachLevel);
+  const style = parseCoachStyle(raw.coachStyle);
+  const mode = parseCoachMode(raw.mode);
+  const hintTier = parseHintTier(raw.hintTier);
+  const move = cleanText(raw.move, MAX_MOVE_LENGTH);
+  const playedMove = cleanText(raw.playedMove, MAX_MOVE_LENGTH);
+  const playedGrade = parseCoachGrade(raw.playedGrade);
+  const question = cleanText(raw.question, MAX_QUESTION_LENGTH);
+  const conversation = sanitizeConversation(raw.conversation);
+
+  const systemPrompt = buildCoachSystemPrompt(level, style, mode);
+  const promptBody = formatCoachRequest(raw);
+  const taskPrompt = buildModeTaskPrompt(mode, move, playedMove, playedGrade, hintTier, question);
+
+  if (conversation.length === 0) {
+    return [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: `${taskPrompt}\n\n${promptBody}` },
+    ];
+  }
+
+  const finalUserPrompt =
+    mode === 'followup' && question
+      ? question
+      : question
+        ? `${taskPrompt}\n\nPlayer question: ${question}`
+        : taskPrompt;
+
+  return [
+    { role: 'system', content: systemPrompt },
+    { role: 'user', content: `Position data (authoritative):\n\n${promptBody}` },
+    ...conversation,
+    { role: 'user', content: finalUserPrompt },
+  ];
 }
