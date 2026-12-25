@@ -333,7 +333,16 @@ export function DrillPanel({
                     type="button"
                     className={`drill-weakness-pill ${isSelected ? 'active' : ''}`}
                     aria-pressed={isSelected}
-                    onClick={() => setSelectedMotif(isSelected ? null : entry.motif)}
+                    onClick={() => {
+                      if (isSelected) {
+                        setSelectedMotif(null);
+                      } else {
+                        setSelectedMotif(entry.motif);
+                        if (activeTab !== 'deck') {
+                          handleTabChange('deck');
+                        }
+                      }
+                    }}
                     title={`${entry.total} drills, ${entry.lapses} lapses`}
                   >
                     {idx === 0 ? `Drill weakest: ${label}` : `${label} (${entry.total})`}
@@ -466,7 +475,7 @@ export function DrillPanel({
                             type="button"
                             className="drill-remove-btn"
                             onClick={() => onRemoveFromDeck(item.id)}
-                            aria-label={`Remove drill ${item.playedSan ?? item.bestSan} from deck`}
+                            aria-label={`Remove drill ${item.playedSan ?? item.openingName ?? 'tactical drill'} from deck`}
                             title="Remove from deck"
                           >
                             <FaTrash />

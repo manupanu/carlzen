@@ -46,7 +46,7 @@ export function BoardControls({
 }: BoardControlsProps) {
   return (
     <div className="board-controls">
-      {bestMoveSAN && playMode === 'analysis' && (
+      {bestMoveSAN && playMode === 'analysis' && !showHintButton && (
         <div className="mobile-best-move-hint">
           <FaRobot /> {bestMoveSAN} ({evaluation})
         </div>

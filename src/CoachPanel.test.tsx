@@ -282,4 +282,28 @@ describe('CoachPanel', () => {
     fireEvent.click(showMoveBtn);
     expect(onRequestHint).toHaveBeenCalledWith(3);
   });
+
+  it('displays progressive hint reply even when isAiSummaryEnabled is false in spoiler-free mode', () => {
+    render(
+      <CoachPanel
+        {...defaultProps}
+        isAiSummaryEnabled={false}
+        hideEngineLines={true}
+        onRequestHint={vi.fn()}
+        hintTier={1}
+        coachAdvice=""
+        coachMessages={[
+          {
+            id: 'hint-1',
+            role: 'assistant',
+            content: 'Look for a knight fork targeting the king and rook.',
+            mode: 'hint',
+          },
+        ]}
+      />
+    );
+
+    expect(screen.queryByText(/Best move:/i)).toBeNull();
+    expect(screen.getByText('Look for a knight fork targeting the king and rook.')).toBeDefined();
+  });
 });

@@ -152,8 +152,10 @@ export function CoachPanel({
 
   const hasThreadMessages = Boolean(coachMessages && coachMessages.length > 0);
   const showAiContainer =
-    isAiSummaryEnabled &&
-    (hasThreadMessages || isCoaching || Boolean(coachAdvice) || Boolean(onAskFollowUp));
+    hasThreadMessages ||
+    isCoaching ||
+    Boolean(coachAdvice) ||
+    (isAiSummaryEnabled && Boolean(onAskFollowUp));
 
   const handleFollowUpSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

@@ -208,4 +208,39 @@ describe('DrillPanel', () => {
     expect((screen.getByRole('button', { name: /Hint/i }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole('button', { name: /Reveal/i }) as HTMLButtonElement).disabled).toBe(true);
   });
+
+  it('switches to My Deck when clicking a weakness pill from This Game and never leaks bestSan in remove labels', () => {
+    const onSourceTabChange = vi.fn();
+    render(
+      <DrillPanel
+        gameDrills={[sampleGameDrill]}
+        deck={[STARTER_DRILLS[0], STARTER_DRILLS[1]]}
+        activeDrill={null}
+        status="attempt"
+        onSourceTabChange={onSourceTabChange}
+        onStartDrills={vi.fn()}
+        onReveal={vi.fn()}
+        onSkip={vi.fn()}
+        onNext={vi.fn()}
+        onRemoveFromDeck={vi.fn()}
+        now={NOW}
+      />
+    );
+
+    // Starts on This Game because gameDrills is non-empty
+    expect(screen.getByRole('tab', { name: 'This Game (1)' }).getAttribute('aria-selected')).toBe('true');
+
+    // Clicking weakness pill automatically switches to My Deck
+    const weakestBtn = screen.getByRole('button', { name: /Drill weakest:/i });
+    fireEvent.click(weakestBtn);
+    expect(onSourceTabChange).toHaveBeenCalledWith('deck');
+    expect(screen.getByRole('tab', { name: 'My Deck (Due 2)' }).getAttribute('aria-selected')).toBe('true');
+
+    // Clear filter so both starter items render and check remove button labels do not leak bestSan
+    fireEvent.click(weakestBtn);
+    expect(screen.queryByRole('button', { name: /Nxc7\+/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Re8#/i })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Remove drill Italian Game from deck' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Remove drill tactical drill from deck' })).toBeDefined();
+  });
 });
