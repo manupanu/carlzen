@@ -1,7 +1,17 @@
 import { useEffect } from 'react';
-import { FaCloud, FaCog, FaDownload, FaUpload } from 'react-icons/fa';
+import {
+  FaCloud,
+  FaCog,
+  FaDownload,
+  FaGraduationCap,
+  FaPalette,
+  FaUpload,
+  FaVolumeUp,
+} from 'react-icons/fa';
+import type { CoachLevel, CoachStyle } from './ai';
+import type { BoardTheme } from './sync';
 
-interface SettingsSheetProps {
+export interface SettingsSheetProps {
   isOpen: boolean;
   onClose: () => void;
   syncToken: string;
@@ -14,9 +24,41 @@ interface SettingsSheetProps {
   onImportSessions: (file: File) => void;
   canInstall: boolean;
   onInstallApp: () => void;
+  boardTheme?: BoardTheme;
+  onBoardThemeChange?: (theme: BoardTheme) => void;
+  soundEnabled?: boolean;
+  onSoundEnabledChange?: (enabled: boolean) => void;
+  coachLevel?: CoachLevel;
+  onCoachLevelChange?: (level: CoachLevel) => void;
+  coachStyle?: CoachStyle;
+  onCoachStyleChange?: (style: CoachStyle) => void;
 }
 
 export const MIN_TOKEN_LENGTH = 16;
+
+const BOARD_THEME_OPTIONS: readonly {
+  id: BoardTheme;
+  label: string;
+  light: string;
+  dark: string;
+}[] = [
+  { id: 'sage', label: 'Classic Sage', light: '#ebecd0', dark: '#779556' },
+  { id: 'walnut', label: 'Walnut', light: '#f0d9b5', dark: '#b58863' },
+  { id: 'slate', label: 'Slate', light: '#dee3e6', dark: '#8ca2ad' },
+  { id: 'ocean', label: 'Ocean', light: '#d8e6ef', dark: '#5280a0' },
+];
+
+const COACH_LEVEL_OPTIONS: readonly { value: CoachLevel; label: string }[] = [
+  { value: 'beginner', label: 'Beginner' },
+  { value: 'club', label: 'Club' },
+  { value: 'advanced', label: 'Advanced' },
+];
+
+const COACH_STYLE_OPTIONS: readonly { value: CoachStyle; label: string }[] = [
+  { value: 'direct', label: 'Direct' },
+  { value: 'socratic', label: 'Socratic' },
+  { value: 'encouraging', label: 'Encouraging' },
+];
 
 export function SettingsSheet({
   isOpen,
@@ -31,6 +73,14 @@ export function SettingsSheet({
   onImportSessions,
   canInstall,
   onInstallApp,
+  boardTheme = 'sage',
+  onBoardThemeChange,
+  soundEnabled = true,
+  onSoundEnabledChange,
+  coachLevel = 'club',
+  onCoachLevelChange,
+  coachStyle = 'direct',
+  onCoachStyleChange,
 }: SettingsSheetProps) {
   useEffect(() => {
     if (!isOpen) return;
@@ -47,6 +97,8 @@ export function SettingsSheet({
 
   const tokenLength = syncToken.trim().length;
   const tokenTooShort = tokenLength > 0 && tokenLength < MIN_TOKEN_LENGTH;
+  const showAppearanceCard = Boolean(onBoardThemeChange || onSoundEnabledChange);
+  const showCoachCard = Boolean(onCoachLevelChange || onCoachStyleChange);
 
   return (
     <div className="sheet-backdrop" onClick={onClose} role="presentation">
@@ -64,15 +116,110 @@ export function SettingsSheet({
               <FaCog /> CarlZen Setup
             </h2>
             <p className="settings-sheet-copy">
-              Configure sync, keep local backups, and install the app for a cleaner full-screen experience.
+              Configure sync, board appearance, coaching defaults, and local backups.
             </p>
           </div>
-          <button className="btn-secondary settings-close-btn" onClick={onClose} autoFocus>
+          <button type="button" className="btn-secondary settings-close-btn" onClick={onClose} autoFocus>
             Close
           </button>
         </div>
 
         <div className="settings-grid">
+          {showAppearanceCard && (
+            <section className="settings-card">
+              <h3>
+                <FaPalette /> Board & Sound
+              </h3>
+              {onBoardThemeChange && (
+                <div className="settings-field">
+                  <span className="settings-field-label">Board Theme</span>
+                  <div className="board-theme-grid" role="group" aria-label="Board theme">
+                    {BOARD_THEME_OPTIONS.map((theme) => (
+                      <button
+                        key={theme.id}
+                        type="button"
+                        className={`board-theme-btn ${boardTheme === theme.id ? 'active' : ''}`}
+                        aria-pressed={boardTheme === theme.id}
+                        onClick={() => onBoardThemeChange(theme.id)}
+                      >
+                        <span className="theme-swatch" aria-hidden="true">
+                          <span className="theme-swatch-half" style={{ backgroundColor: theme.light }} />
+                          <span className="theme-swatch-half" style={{ backgroundColor: theme.dark }} />
+                        </span>
+                        <span>{theme.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {onSoundEnabledChange && (
+                <div className="settings-toggle-row">
+                  <span className="settings-toggle-label">
+                    <FaVolumeUp /> Sound Effects
+                  </span>
+                  <label className="toggle-switch">
+                    <input
+                      type="checkbox"
+                      id="settings-sound-toggle"
+                      name="soundEnabled"
+                      aria-label="Enable board sound effects"
+                      checked={soundEnabled}
+                      onChange={(event) => onSoundEnabledChange(event.target.checked)}
+                    />
+                    <span className="toggle-slider" />
+                  </label>
+                </div>
+              )}
+            </section>
+          )}
+
+          {showCoachCard && (
+            <section className="settings-card">
+              <h3>
+                <FaGraduationCap /> Coach Defaults
+              </h3>
+              <p className="settings-card-copy">
+                Choose the default explanation depth and coaching voice for AI feedback.
+              </p>
+              {onCoachLevelChange && (
+                <div className="settings-field">
+                  <span className="settings-field-label">Skill Level</span>
+                  <div className="settings-pill-group" role="group" aria-label="Default coach skill level">
+                    {COACH_LEVEL_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        className={`persona-pill ${coachLevel === opt.value ? 'active' : ''}`}
+                        aria-pressed={coachLevel === opt.value}
+                        onClick={() => onCoachLevelChange(opt.value)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {onCoachStyleChange && (
+                <div className="settings-field">
+                  <span className="settings-field-label">Coaching Style</span>
+                  <div className="settings-pill-group" role="group" aria-label="Default coach style">
+                    {COACH_STYLE_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        className={`persona-pill ${coachStyle === opt.value ? 'active' : ''}`}
+                        aria-pressed={coachStyle === opt.value}
+                        onClick={() => onCoachStyleChange(opt.value)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+
           <section className="settings-card">
             <h3>
               <FaCloud /> Cross-device sync
@@ -96,7 +243,12 @@ export function SettingsSheet({
               autoCorrect="off"
               spellCheck={false}
             />
-            <button className="btn-secondary" onClick={onSyncNow} disabled={isSyncing || tokenLength < MIN_TOKEN_LENGTH}>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={onSyncNow}
+              disabled={isSyncing || tokenLength < MIN_TOKEN_LENGTH}
+            >
               {isSyncing ? 'Syncing...' : 'Sync now'}
             </button>
             {tokenTooShort && (
@@ -117,7 +269,7 @@ export function SettingsSheet({
               Export your games to JSON before big edits, or import a backup to restore them later.
             </p>
             <div className="session-tools-row">
-              <button className="btn-secondary" onClick={onExportSessions}>
+              <button type="button" className="btn-secondary" onClick={onExportSessions}>
                 Export games
               </button>
               <label className="btn-secondary import-btn" htmlFor="settings-import-file">
@@ -146,7 +298,7 @@ export function SettingsSheet({
               Install CarlZen to launch it like a native chess notebook with its own icon and standalone window.
             </p>
             {canInstall ? (
-              <button className="btn-primary settings-install-btn" onClick={onInstallApp}>
+              <button type="button" className="btn-primary settings-install-btn" onClick={onInstallApp}>
                 Install CarlZen
               </button>
             ) : (

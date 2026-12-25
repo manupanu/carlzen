@@ -1,8 +1,15 @@
-import { FaUndo, FaRedo, FaSyncAlt, FaRobot } from 'react-icons/fa';
+import {
+  FaExclamationTriangle,
+  FaLightbulb,
+  FaRedo,
+  FaRobot,
+  FaSyncAlt,
+  FaUndo,
+} from 'react-icons/fa';
 
 export type PlayMode = 'analysis' | 'play-white' | 'play-black';
 
-interface BoardControlsProps {
+export interface BoardControlsProps {
   bestMoveSAN: string;
   evaluation: string;
   canUndo: boolean;
@@ -12,6 +19,12 @@ interface BoardControlsProps {
   onFlip: () => void;
   playMode: PlayMode;
   onSetPlayMode: (mode: PlayMode) => void;
+  showThreat?: boolean;
+  onToggleThreat?: () => void;
+  threatSan?: string | null;
+  showHintButton?: boolean;
+  onRequestHint?: () => void;
+  hintLabel?: string;
 }
 
 export function BoardControls({
@@ -24,6 +37,12 @@ export function BoardControls({
   onFlip,
   playMode,
   onSetPlayMode,
+  showThreat = false,
+  onToggleThreat,
+  threatSan,
+  showHintButton = false,
+  onRequestHint,
+  hintLabel = 'Hint',
 }: BoardControlsProps) {
   return (
     <div className="board-controls">
@@ -64,7 +83,40 @@ export function BoardControls({
       </div>
 
       <div className="board-action-buttons">
+        {showHintButton && onRequestHint && (
+          <button
+            type="button"
+            className="btn-secondary board-hint-btn"
+            onClick={onRequestHint}
+            title="Get a progressive hint (H)"
+            aria-label={hintLabel}
+          >
+            <FaLightbulb /> <span>{hintLabel}</span>
+          </button>
+        )}
+        {onToggleThreat && (
+          <button
+            type="button"
+            className={`btn-secondary icon-btn threat-toggle-btn ${showThreat ? 'active' : ''}`}
+            onClick={onToggleThreat}
+            aria-pressed={showThreat}
+            aria-label={
+              showThreat && threatSan
+                ? `Hide opponent threat (${threatSan})`
+                : 'Toggle opponent threat'
+            }
+            title={
+              showThreat && threatSan
+                ? `Opponent threat: ${threatSan} (T)`
+                : 'Show opponent threat (T)'
+            }
+          >
+            <FaExclamationTriangle />
+            {showThreat && threatSan && <span className="threat-btn-san">{threatSan}</span>}
+          </button>
+        )}
         <button
+          type="button"
           className="btn-secondary icon-btn"
           onClick={onUndo}
           disabled={!canUndo}
@@ -74,6 +126,7 @@ export function BoardControls({
           <FaUndo />
         </button>
         <button
+          type="button"
           className="btn-secondary icon-btn"
           onClick={onRedo}
           disabled={!canRedo}
@@ -82,7 +135,13 @@ export function BoardControls({
         >
           <FaRedo />
         </button>
-        <button className="btn-secondary icon-btn" onClick={onFlip} title="Flip board (F)" aria-label="Flip board">
+        <button
+          type="button"
+          className="btn-secondary icon-btn"
+          onClick={onFlip}
+          title="Flip board (F)"
+          aria-label="Flip board"
+        >
           <FaSyncAlt />
         </button>
       </div>

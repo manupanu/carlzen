@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { FaBolt, FaTimes } from 'react-icons/fa';
+import { FaBolt, FaBookmark, FaChevronLeft, FaChevronRight, FaDownload, FaRedo, FaTimes } from 'react-icons/fa';
+import type { PhaseAccuracySummary } from './chessInsights';
 import {
   whiteShare,
   type MoveReview,
@@ -9,7 +10,7 @@ import {
   type Grade,
 } from './live/review';
 
-interface EvalGraphProps {
+export interface EvalGraphProps {
   moves: string[];
   reviews: (MoveReview | undefined)[];
   evals?: WhiteScore[];
@@ -20,11 +21,40 @@ interface EvalGraphProps {
   isAnalyzingGame: boolean;
   reviewProgress: { current: number; total: number } | null;
   onCancelAnalysis?: () => void;
+  phaseSummary?: PhaseAccuracySummary | null;
+  estimatedElo?: number | null;
+  keyMoments?: number[];
+  onJumpKeyMoment?: (direction: 'prev' | 'next') => void;
+  retryMistakesCount?: number;
+  onStartRetryMistakes?: () => void;
+  onSaveMistakesToDeck?: () => void;
+  savedMistakesFeedback?: string | null;
+  onExportAnnotatedPgn?: () => void;
 }
 
 const GRAPH_WIDTH = 300;
 const GRAPH_HEIGHT = 70;
 const BASELINE_Y = GRAPH_HEIGHT / 2;
+
+const DISPLAY_COUNT_GRADES: readonly Grade[] = [
+  'brilliant',
+  'great',
+  'inaccuracy',
+  'mistake',
+  'blunder',
+  'missed_win',
+];
+
+const MARKER_CONFIG: Partial<
+  Record<Grade, { fill: string; r: string; stroke?: string; className: string }>
+> = {
+  brilliant: { fill: '#14b8a6', r: '4', stroke: '#ffffff', className: 'marker-brilliant' },
+  great: { fill: '#3b82f6', r: '3.5', stroke: '#ffffff', className: 'marker-great' },
+  missed_win: { fill: '#f43f5e', r: '4', stroke: '#ffffff', className: 'marker-missed_win' },
+  blunder: { fill: '#ef4444', r: '4', stroke: '#ffffff', className: 'marker-blunder' },
+  mistake: { fill: '#f97316', r: '3.5', stroke: '#ffffff', className: 'marker-mistake' },
+  inaccuracy: { fill: '#eab308', r: '3', className: 'marker-inaccuracy' },
+};
 
 function clampShare(share: number): number {
   return Math.max(0.04, Math.min(0.96, share));
@@ -51,6 +81,15 @@ export function EvalGraph({
   isAnalyzingGame,
   reviewProgress,
   onCancelAnalysis,
+  phaseSummary,
+  estimatedElo,
+  keyMoments,
+  onJumpKeyMoment,
+  retryMistakesCount,
+  onStartRetryMistakes,
+  onSaveMistakesToDeck,
+  savedMistakesFeedback,
+  onExportAnnotatedPgn,
 }: EvalGraphProps) {
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
 
@@ -106,7 +145,10 @@ export function EvalGraph({
 
   const svgPath = useMemo(() => {
     if (points.length < 2) return '';
-    return points.reduce((acc, pt, idx) => `${acc} ${idx === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)},${pt.y.toFixed(1)}`, '');
+    return points.reduce(
+      (acc, pt, idx) => `${acc} ${idx === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)},${pt.y.toFixed(1)}`,
+      ''
+    );
   }, [points]);
 
   const areaPath = useMemo(() => {
@@ -133,10 +175,29 @@ export function EvalGraph({
       ? Math.min(100, Math.max(0, Math.round((reviewProgress.current / reviewProgress.total) * 100)))
       : 0;
 
+  const hasPhaseBreakdown = Boolean(
+    phaseSummary && (phaseSummary.opening || phaseSummary.middlegame || phaseSummary.endgame)
+  );
+  const showEstimatedElo = typeof estimatedElo === 'number' && Number.isFinite(estimatedElo);
+  const showKeyMoments = Boolean(keyMoments && keyMoments.length > 0 && onJumpKeyMoment);
+  const showRetryButton = Boolean(onStartRetryMistakes && (retryMistakesCount ?? 0) > 0);
+  const showSaveDeckButton = Boolean(
+    onSaveMistakesToDeck && (retryMistakesCount === undefined || retryMistakesCount > 0)
+  );
+  const showExportButton = Boolean(onExportAnnotatedPgn);
+  const showReviewActions = showRetryButton || showSaveDeckButton || showExportButton;
+
   return (
     <div className="eval-graph-card">
       <div className="eval-graph-header">
-        <span className="eval-graph-title">Game Evaluation & Review</span>
+        <div className="eval-graph-title-group">
+          <span className="eval-graph-title">Game Evaluation & Review</span>
+          {showEstimatedElo && (
+            <span className="eval-elo-badge" title="Estimated performance rating">
+              Est. Elo {Math.round(estimatedElo!)}
+            </span>
+          )}
+        </div>
         {!isAnalyzingGame ? (
           <button
             type="button"
@@ -169,10 +230,7 @@ export function EvalGraph({
             aria-valuemax={100}
             aria-valuenow={progressPct}
           >
-            <div
-              className="review-progress-fill"
-              style={{ width: `${progressPct}%` }}
-            />
+            <div className="review-progress-fill" style={{ width: `${progressPct}%` }} />
           </div>
           <span className="review-progress-text">
             Analyzing move {reviewProgress.current} of {reviewProgress.total}…
@@ -212,50 +270,23 @@ export function EvalGraph({
             {/* Evaluation line */}
             <path d={svgPath} fill="none" stroke="#60a5fa" strokeWidth="2" strokeLinecap="round" />
 
-            {/* Blunder / Mistake markers */}
+            {/* 9-tier grade markers */}
             {points.map((pt) => {
-              if (pt.moveIndex === -1) return null;
-              if (pt.grade === 'blunder') {
-                return (
-                  <circle
-                    key={pt.moveIndex}
-                    cx={pt.x}
-                    cy={pt.y}
-                    r="4"
-                    fill="#ef4444"
-                    stroke="#ffffff"
-                    strokeWidth="1"
-                    className="marker-blunder"
-                  />
-                );
-              }
-              if (pt.grade === 'mistake') {
-                return (
-                  <circle
-                    key={pt.moveIndex}
-                    cx={pt.x}
-                    cy={pt.y}
-                    r="3.5"
-                    fill="#f97316"
-                    stroke="#ffffff"
-                    strokeWidth="1"
-                    className="marker-mistake"
-                  />
-                );
-              }
-              if (pt.grade === 'inaccuracy') {
-                return (
-                  <circle
-                    key={pt.moveIndex}
-                    cx={pt.x}
-                    cy={pt.y}
-                    r="3"
-                    fill="#eab308"
-                    className="marker-inaccuracy"
-                  />
-                );
-              }
-              return null;
+              if (pt.moveIndex === -1 || !pt.grade) return null;
+              const marker = MARKER_CONFIG[pt.grade];
+              if (!marker) return null;
+              return (
+                <circle
+                  key={pt.moveIndex}
+                  cx={pt.x}
+                  cy={pt.y}
+                  r={marker.r}
+                  fill={marker.fill}
+                  stroke={marker.stroke}
+                  strokeWidth={marker.stroke ? '1' : undefined}
+                  className={marker.className}
+                />
+              );
             })}
 
             {/* Active move line */}
@@ -308,35 +339,124 @@ export function EvalGraph({
         <div className="accuracy-cards-grid">
           <div className="accuracy-card white-accuracy">
             <div className="accuracy-label">White</div>
-            <div className="accuracy-value">{gameSummary.white ? `${gameSummary.white.accuracy}%` : '—'}</div>
+            <div className="accuracy-value">
+              {gameSummary.white ? `${gameSummary.white.accuracy}%` : '—'}
+            </div>
             {gameSummary.white && (
               <div className="accuracy-counts">
-                {(['inaccuracy', 'mistake', 'blunder'] as Grade[])
-                  .filter((g) => gameSummary.white!.counts[g] > 0)
-                  .map((g) => (
-                    <span key={g} className={`count-tag grade-${g}`}>
-                      {gameSummary.white!.counts[g]} {GRADE_TEXT[g]}
-                    </span>
-                  ))}
+                {DISPLAY_COUNT_GRADES.filter((g) => gameSummary.white!.counts[g] > 0).map((g) => (
+                  <span key={g} className={`count-tag grade-${g}`}>
+                    {gameSummary.white!.counts[g]} {GRADE_TEXT[g]}
+                  </span>
+                ))}
               </div>
             )}
           </div>
           <div className="accuracy-card black-accuracy">
             <div className="accuracy-label">Black</div>
-            <div className="accuracy-value">{gameSummary.black ? `${gameSummary.black.accuracy}%` : '—'}</div>
+            <div className="accuracy-value">
+              {gameSummary.black ? `${gameSummary.black.accuracy}%` : '—'}
+            </div>
             {gameSummary.black && (
               <div className="accuracy-counts">
-                {(['inaccuracy', 'mistake', 'blunder'] as Grade[])
-                  .filter((g) => gameSummary.black!.counts[g] > 0)
-                  .map((g) => (
-                    <span key={g} className={`count-tag grade-${g}`}>
-                      {gameSummary.black!.counts[g]} {GRADE_TEXT[g]}
-                    </span>
-                  ))}
+                {DISPLAY_COUNT_GRADES.filter((g) => gameSummary.black!.counts[g] > 0).map((g) => (
+                  <span key={g} className={`count-tag grade-${g}`}>
+                    {gameSummary.black!.counts[g]} {GRADE_TEXT[g]}
+                  </span>
+                ))}
               </div>
             )}
           </div>
         </div>
+      )}
+
+      {/* Phase Breakdown pills */}
+      {hasPhaseBreakdown && phaseSummary && (
+        <div className="phase-breakdown-row" role="group" aria-label="Accuracy by game phase">
+          {([
+            ['opening', 'Opening', phaseSummary.opening],
+            ['middlegame', 'Middlegame', phaseSummary.middlegame],
+            ['endgame', 'Endgame', phaseSummary.endgame],
+          ] as const).map(([key, label, summary]) => (
+            <div key={key} className={`phase-pill phase-${key}`}>
+              <span className="phase-pill-label">{label}</span>
+              <span className="phase-pill-value">
+                {summary ? `${summary.accuracy}%` : '—'}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Key Moments navigation */}
+      {showKeyMoments && keyMoments && onJumpKeyMoment && (
+        <div className="key-moments-bar" role="group" aria-label="Key moments navigation">
+          <span className="key-moments-label">
+            Key Moments ({keyMoments.length})
+          </span>
+          <div className="key-moments-actions">
+            <button
+              type="button"
+              className="btn-secondary key-moment-btn"
+              onClick={() => onJumpKeyMoment('prev')}
+              aria-label="Previous key moment"
+              title="Jump to previous turning point ([)"
+            >
+              <FaChevronLeft /> Prev
+            </button>
+            <button
+              type="button"
+              className="btn-secondary key-moment-btn"
+              onClick={() => onJumpKeyMoment('next')}
+              aria-label="Next key moment"
+              title="Jump to next turning point (])"
+            >
+              Next <FaChevronRight />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Review Actions: Retry Mistakes, Save to Deck, Export PGN */}
+      {showReviewActions && (
+        <div className="eval-review-actions">
+          {showRetryButton && onStartRetryMistakes && (
+            <button
+              type="button"
+              className="btn-primary retry-mistakes-btn"
+              onClick={onStartRetryMistakes}
+            >
+              <FaRedo /> Retry Mistakes ({retryMistakesCount})
+            </button>
+          )}
+          <div className="eval-secondary-actions">
+            {showSaveDeckButton && onSaveMistakesToDeck && (
+              <button
+                type="button"
+                className="btn-secondary save-deck-btn"
+                onClick={onSaveMistakesToDeck}
+              >
+                <FaBookmark /> Save to Deck
+              </button>
+            )}
+            {showExportButton && onExportAnnotatedPgn && (
+              <button
+                type="button"
+                className="btn-secondary export-pgn-btn"
+                onClick={onExportAnnotatedPgn}
+                disabled={moves.length === 0}
+              >
+                <FaDownload /> Export PGN
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {savedMistakesFeedback && (
+        <p className="saved-mistakes-feedback" role="status" aria-live="polite">
+          {savedMistakesFeedback}
+        </p>
       )}
     </div>
   );
